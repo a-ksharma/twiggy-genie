@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Twiggy Genie — AI Food Ordering &amp; MCP Server</title>
+  <!-- Tailwind CSS via CDN (no npm / no build step, per project stack rules) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 antialiased">
+  <header class="border-b border-slate-200 bg-white">
+    <div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
+      <div class="flex items-center gap-3">
+        <span class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-orange-600 text-lg font-bold text-white">T</span>
+        <div>
+          <h1 class="text-lg font-semibold leading-tight text-slate-900">Twiggy Genie</h1>
+          <p class="text-xs text-slate-500">Commerce API &bull; Remote MCP at <code class="rounded bg-slate-100 px-1">/mcp</code></p>
+        </div>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="health-badge" class="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+          <span id="health-dot" class="h-2 w-2 rounded-full bg-slate-400"></span>
+          <span id="health-text">Checking DB...</span>
+        </span>
+        <button id="logout-btn" type="button" class="hidden rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
+          Log out
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto grid max-w-5xl gap-6 px-4 py-6 md:grid-cols-12">
+    <!-- Left column: Auth or Profile + MCP Tokens -->
+    <section class="space-y-6 md:col-span-5">
+      <!-- Auth card (visible when signed out) -->
+      <div id="auth-card" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div class="mb-4 flex gap-2 border-b border-slate-200 pb-3">
+          <button id="tab-login" type="button" class="rounded-md bg-orange-600 px-3 py-1.5 text-sm font-medium text-white">
+            Log in
+          </button>
+          <button id="tab-signup" type="button" class="rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100">
+            Sign up
+          </button>
+        </div>
+
+        <form id="login-form" class="space-y-3">
+          <div>
+            <label for="login-email" class="block text-xs font-medium text-slate-700">Email</label>
+            <input id="login-email" type="email" required autocomplete="email"
+              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+          </div>
+          <div>
+            <label for="login-password" class="block text-xs font-medium text-slate-700">Password</label>
+            <input id="login-password" type="password" required autocomplete="current-password"
+              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+          </div>
+          <button type="submit" class="w-full rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white hover:bg-orange-700">
+            Log in
+          </button>
+        </form>
+
+        <form id="signup-form" class="hidden space-y-3">
+          <div>
+            <label for="signup-email" class="block text-xs font-medium text-slate-700">Email</label>
+            <input id="signup-email" type="email" required autocomplete="email"
+              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+          </div>
+          <div>
+            <label for="signup-password" class="block text-xs font-medium text-slate-700">Password (min 6 chars)</label>
+            <input id="signup-password" type="password" required minlength="6" autocomplete="new-password"
+              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="signup-city" class="block text-xs font-medium text-slate-700">City</label>
+              <select id="signup-city" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none">
+                <option value="Bengaluru">Bengaluru</option>
+                <option value="Mumbai">Mumbai</option>
+                <option value="Delhi">Delhi</option>
+                <option value="Hyderabad">Hyderabad</option>
+                <option value="Chennai">Chennai</option>
+                <option value="Pune">Pune</option>
+              </select>
+            </div>
+            <div>
+              <label for="signup-diet" class="block text-xs font-medium text-slate-700">Diet</label>
+              <select id="signup-diet" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none">
+                <option value="veg">Veg</option>
+                <option value="jain">Jain</option>
+                <option value="eggetarian">Eggetarian</option>
+                <option value="nonveg">Non-veg</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label for="signup-allergens" class="block text-xs font-medium text-slate-700">Allergens (comma-separated)</label>
+            <input id="signup-allergens" type="text" placeholder="e.g. peanut, dairy"
+              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+          </div>
+          <div>
+            <label for="signup-budget" class="block text-xs font-medium text-slate-700">Default Budget (&#8377;, optional)</label>
+            <input id="signup-budget" type="number" min="1" placeholder="500"
+              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+          </div>
+          <button type="submit" class="w-full rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white hover:bg-orange-700">
+            Create account
+          </button>
+        </form>
+
+        <p id="auth-message" class="mt-3 text-xs text-rose-600" role="status"></p>
+      </div>
+
+      <!-- Profile card (visible when signed in) -->
+      <div id="profile-card" class="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-900">Your Profile</h2>
+          <span id="profile-email" class="text-xs text-slate-500"></span>
+        </div>
+
+        <form id="profile-form" class="space-y-3">
+          <div>
+            <label for="profile-address" class="block text-xs font-medium text-slate-700">Delivery Address</label>
+            <input id="profile-address" type="text" placeholder="Indiranagar, Bengaluru"
+              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="profile-city" class="block text-xs font-medium text-slate-700">City</label>
+              <select id="profile-city" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none">
+                <option value="Bengaluru">Bengaluru</option>
+                <option value="Mumbai">Mumbai</option>
+                <option value="Delhi">Delhi</option>
+                <option value="Hyderabad">Hyderabad</option>
+                <option value="Chennai">Chennai</option>
+                <option value="Pune">Pune</option>
+              </select>
+            </div>
+            <div>
+              <label for="profile-diet" class="block text-xs font-medium text-slate-700">Diet</label>
+              <select id="profile-diet" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none">
+                <option value="veg">Veg</option>
+                <option value="jain">Jain</option>
+                <option value="eggetarian">Eggetarian</option>
+                <option value="nonveg">Non-veg</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label for="profile-allergens" class="block text-xs font-medium text-slate-700">Allergens (comma-separated)</label>
+            <input id="profile-allergens" type="text" placeholder="peanut, shellfish"
+              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+          </div>
+          <div>
+            <label for="profile-budget" class="block text-xs font-medium text-slate-700">Budget (&#8377;, blank = none)</label>
+            <input id="profile-budget" type="number" min="1"
+              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+          </div>
+          <button type="submit" class="w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
+            Save profile
+          </button>
+        </form>
+        <p id="profile-message" class="mt-2 text-xs text-slate-600" role="status"></p>
+      </div>
+
+      <!-- Personal MCP Token Card (visible when signed in) -->
+      <div id="token-card" class="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div class="mb-2 flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-900">MCP Access Token</h2>
+          <button id="mint-token-btn" type="button" class="rounded-md bg-orange-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-orange-700">
+            New token
+          </button>
+        </div>
+        <p class="text-xs text-slate-500">Use this bearer token to connect Claude Desktop, Cursor, or MCP Inspector to <code class="rounded bg-slate-100 px-1">/mcp</code>.</p>
+        <div id="new-token-box" class="mt-3 hidden rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <p class="text-xs font-medium text-amber-900">Copy now (shown only once):</p>
+          <code id="new-token-value" class="mt-1 block break-all font-mono text-xs text-amber-950"></code>
+        </div>
+        <ul id="token-list" class="mt-3 space-y-2 text-xs"></ul>
+      </div>
+    </section>
+
+    <!-- Right column: Genie workspace preview -->
+    <section class="md:col-span-7">
+      <div class="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div>
+          <span class="inline-flex items-center rounded-full bg-orange-50 px-2.5 py-1 text-xs font-medium text-orange-700">
+            Day 1 Foundation Live
+          </span>
+          <h2 class="mt-3 text-xl font-semibold text-slate-900">Genie Assistant &amp; Live Order Workspace</h2>
+          <p class="mt-2 text-sm text-slate-600">
+            Authentication, Neon Postgres persistence, dataset seeding (120 restaurants, 3,000 dishes),
+            and the remote FastMCP server at <code class="rounded bg-slate-100 px-1">/mcp</code> are ready.
+          </p>
+          <div class="mt-5 grid gap-3 sm:grid-cols-2">
+            <div class="rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500">Next (Day 2-3)</h3>
+              <p class="mt-1 text-sm text-slate-700">Catalog search filters, cart, ETA &amp; order lifecycle, code-enforced allergen/diet guardrails, and all 8 MCP tools.</p>
+            </div>
+            <div class="rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500">Coming (Day 4-5)</h3>
+              <p class="mt-1 text-sm text-slate-700">Streaming Genie chat with collapsible MCP tool trace, live cart panel, and order-tracking timeline.</p>
+            </div>
+          </div>
+        </div>
+        <div class="mt-6 border-t border-slate-200 pt-4 text-xs text-slate-500">
+          MCP endpoint: <code id="mcp-endpoint-url" class="rounded bg-slate-100 px-1"></code>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Small, explicit vanilla JS for Day 1 auth, profile editing, and MCP tokens.
+    const $ = (id) => document.getElementById(id);
+
+    function parseAllergens(text) {
+      return text.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+
+    async function apiJson(url, options = {}) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+        credentials: "same-origin",
+        ...options,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data?.error?.message || data?.detail || `HTTP ${res.status}`;
+        throw new Error(msg);
+      }
+      return data;
+    }
+
+    async function checkHealth() {
+      try {
+        const data = await apiJson("/health");
+        $("health-dot").className = data.ok ? "h-2 w-2 rounded-full bg-emerald-500" : "h-2 w-2 rounded-full bg-rose-500";
+        $("health-text").textContent = data.ok ? "DB Connected" : "DB Error";
+      } catch {
+        $("health-dot").className = "h-2 w-2 rounded-full bg-rose-500";
+        $("health-text").textContent = "Offline";
+      }
+    }
+
+    function showAuthMode(mode) {
+      const isLogin = mode === "login";
+      $("login-form").classList.toggle("hidden", !isLogin);
+      $("signup-form").classList.toggle("hidden", isLogin);
+      $("tab-login").className = isLogin
+        ? "rounded-md bg-orange-600 px-3 py-1.5 text-sm font-medium text-white"
+        : "rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100";
+      $("tab-signup").className = !isLogin
+        ? "rounded-md bg-orange-600 px-3 py-1.5 text-sm font-medium text-white"
+        : "rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100";
+      $("auth-message").textContent = "";
+    }
+
+    function renderProfile(user) {
+      const signedIn = Boolean(user);
+      $("auth-card").classList.toggle("hidden", signedIn);
+      $("profile-card").classList.toggle("hidden", !signedIn);
+      $("token-card").classList.toggle("hidden", !signedIn);
+      $("logout-btn").classList.toggle("hidden", !signedIn);
+
+      if (!user) return;
+      $("profile-email").textContent = user.email;
+      $("profile-address").value = user.address || "";
+      $("profile-city").value = user.city || "Bengaluru";
+      $("profile-diet").value = user.diet || "nonveg";
+      $("profile-allergens").value = (user.allergens || []).join(", ");
+      $("profile-budget").value = user.budget ?? "";
+    }
+
+    async function refreshTokens() {
+      const tokens = await apiJson("/api/auth/tokens");
+      const list = $("token-list");
+      list.textContent = "";
+      for (const tok of tokens) {
+        const li = document.createElement("li");
+        li.className = "flex items-center justify-between rounded-md border border-slate-200 px-2.5 py-1.5";
+        const label = document.createElement("span");
+        label.textContent = `${tok.label} (${tok.revoked_at ? "revoked" : "active"})`;
+        label.className = tok.revoked_at ? "text-slate-400 line-through" : "text-slate-700";
+        li.appendChild(label);
+
+        if (!tok.revoked_at) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = "Revoke";
+          btn.className = "text-xs font-medium text-rose-600 hover:underline";
+          btn.onclick = async () => {
+            await apiJson(`/api/auth/token/${encodeURIComponent(tok.id)}`, { method: "DELETE" });
+            await refreshTokens();
+          };
+          li.appendChild(btn);
+        }
+        list.appendChild(li);
+      }
+    }
+
+    async function loadSession() {
+      try {
+        const user = await apiJson("/api/me");
+        renderProfile(user);
+        await refreshTokens();
+      } catch {
+        renderProfile(null);
+      }
+    }
+
+    $("tab-login").onclick = () => showAuthMode("login");
+    $("tab-signup").onclick = () => showAuthMode("signup");
+
+    $("login-form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("auth-message").textContent = "";
+      try {
+        const user = await apiJson("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            email: $("login-email").value,
+            password: $("login-password").value,
+          }),
+        });
+        renderProfile(user);
+        await refreshTokens();
+      } catch (err) {
+        $("auth-message").textContent = err.message;
+      }
+    };
+
+    $("signup-form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("auth-message").textContent = "";
+      const budgetRaw = $("signup-budget").value.trim();
+      try {
+        const user = await apiJson("/api/auth/signup", {
+          method: "POST",
+          body: JSON.stringify({
+            email: $("signup-email").value,
+            password: $("signup-password").value,
+            city: $("signup-city").value,
+            diet: $("signup-diet").value,
+            allergens: parseAllergens($("signup-allergens").value),
+            budget: budgetRaw ? Number(budgetRaw) : null,
+          }),
+        });
+        renderProfile(user);
+        await refreshTokens();
+      } catch (err) {
+        $("auth-message").textContent = err.message;
+      }
+    };
+
+    $("logout-btn").onclick = async () => {
+      await apiJson("/api/auth/logout", { method: "POST" });
+      $("new-token-box").classList.add("hidden");
+      renderProfile(null);
+    };
+
+    $("profile-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const budgetRaw = $("profile-budget").value.trim();
+      try {
+        const user = await apiJson("/api/me", {
+          method: "PATCH",
+          body: JSON.stringify({
+            address: $("profile-address").value,
+            city: $("profile-city").value,
+            diet: $("profile-diet").value,
+            allergens: parseAllergens($("profile-allergens").value),
+            budget: budgetRaw ? Number(budgetRaw) : null,
+            clear_budget: !budgetRaw,
+          }),
+        });
+        renderProfile(user);
+        $("profile-message").textContent = "Profile saved.";
+      } catch (err) {
+        $("profile-message").textContent = err.message;
+      }
+    };
+
+    $("mint-token-btn").onclick = async () => {
+      const created = await apiJson("/api/auth/token", {
+        method: "POST",
+        body: JSON.stringify({ label: "mcp-client" }),
+      });
+      $("new-token-value").textContent = created.token;
+      $("new-token-box").classList.remove("hidden");
+      await refreshTokens();
+    };
+
+    $("mcp-endpoint-url").textContent = `${window.location.origin}/mcp`;
+    checkHealth();
+    loadSession();
+  </script>
+</body>
+</html>

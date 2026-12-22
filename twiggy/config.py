@@ -1,0 +1,64 @@
+"""Application configuration loaded from environment variables.
+
+How this works / why:
+- Uses `pydantic-settings` so every runtime knob (Neon DATABASE_URL, session
+  secret, Groq model names, simulator speed, high-value threshold) lives in one
+  typed Settings object instead of scattered `os.getenv` calls.
+- Normalizes `postgres://` or `postgresql://` URLs to `postgresql+psycopg://`
+  because Neon dashboard URLs omit `+psycopg`, while SQLAlchemy needs the
+  explicit driver for psycopg v3.
+"""
+
+from functools import lru_cache
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Typed environment settings for Twiggy Genie."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: str = "sqlite:///./twiggy_dev.db"
+    session_secret: str = "change-me-in-production"
+
+    # LLM settings (Day 4, Groq free tier only)
+    groq_api_key: str = ""
+    llm_model: str = "openai/gpt-oss-120b"
+    llm_fallback_model: str = "openai/gpt-oss-20b"
+
+    # MCP URL used by Genie client in Day 4
+    mcp_url: str = "http://localhost:8000/mcp"
+
+    # Commerce, simulator, and safety thresholds
+    sim_speed: float = 1.0
+    high_value_threshold: int = 2000
+    eval_token_enabled: bool = True
+
+    # Delivery & ETA constants (documented in ARCHITECTURE.md and unit-tested)
+    avg_speed_kmph: float = 20.0
+    handoff_minutes: int = 5
+    delivery_fee_rupees: int = 30
+    confirmation_ttl_seconds: int = 300
+    max_qty_per_item: int = 10
+    max_distinct_cart_items: int = 20
+
+    @field_validator("database_url")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        """Ensure Postgres URLs use the psycopg v3 SQLAlchemy dialect."""
+        if value.startswith("postgres://"):
+            return "postgresql+psycopg://" + value[len("postgres://") :]
+        if value.startswith("postgresql://"):
+            return "postgresql+psycopg://" + value[len("postgresql://") :]
+        return value
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return a cached Settings instance so .env is parsed once per process."""
+    return Settings()
