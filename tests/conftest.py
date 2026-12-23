@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 import twiggy.db as db_mod
-from app import app
+from app import _EVAL_RATE_BUCKETS, app
 from twiggy.models import Base
 from twiggy.seed import seed_database
 
@@ -47,5 +47,6 @@ def test_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[sessio
 @pytest.fixture()
 def client(test_db: sessionmaker[Session]) -> Generator[TestClient, None, None]:
     """Return a FastAPI TestClient wired to the isolated test DB."""
+    _EVAL_RATE_BUCKETS.clear()
     with TestClient(app) as test_client:
         yield test_client

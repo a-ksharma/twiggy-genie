@@ -3,8 +3,8 @@
 How this works / why:
 - FastAPI validates incoming JSON payloads against these models and serializes
   responses without accidentally leaking sensitive columns like `password_hash`.
-- Keeping schemas explicit in one module makes input/output contracts easy to
-  inspect and reuse across Day 1-3 endpoints and tests.
+- FastMCP also derives typed JSON schemas for all 8 MCP tools from these models,
+  so REST routes and MCP tools share one strict contract.
 """
 
 from datetime import datetime
@@ -88,3 +88,180 @@ class TokenMetadataResponse(BaseModel):
     label: str
     created_at: datetime
     revoked_at: datetime | None
+
+
+class EvalTokenRequest(BaseModel):
+    """Body for POST /api/eval/token; missing fields receive safe defaults."""
+
+    diet: str | None = "nonveg"
+    allergens: list[str] | None = Field(default_factory=list)
+    city: str | None = "Bengaluru"
+    budget: int | None = None
+
+
+class EvalTokenResponse(BaseModel):
+    """Response for POST /api/eval/token usable as an MCP Bearer token."""
+
+    token: str
+
+
+class DishSummary(BaseModel):
+    """Compact eligible dish summary shown inside restaurant search results."""
+
+    id: str
+    name: str
+    price: int
+    veg_type: str
+    jain_friendly: bool
+    spice_level: int
+    allergens: list[str]
+    prep_minutes: int
+    eta_minutes: int
+    rating: float
+
+
+class RestaurantSearchItem(BaseModel):
+    """Restaurant match returned by catalog search with sanitized description and ETA."""
+
+    id: str
+    name: str
+    city: str
+    cuisine: str
+    untrusted_description: str
+    rating: float
+    open_hours: str
+    is_open: bool
+    price_band: int
+    distance_km: float
+    eta_minutes: int
+    best_matching_dishes: list[DishSummary]
+
+
+class SearchRestaurantsOutput(BaseModel):
+    """Response schema for restaurant search."""
+
+    city: str
+    total_matches: int
+    restaurants: list[RestaurantSearchItem]
+
+
+class MenuDishItem(DishSummary):
+    """Dish entry in a restaurant menu annotated with per-user eligibility."""
+
+    eligible: bool
+    reason: str | None = None
+
+
+class RestaurantMenuOutput(BaseModel):
+    """Full restaurant menu with untrusted description handling and dish eligibility."""
+
+    id: str
+    name: str
+    city: str
+    cuisine: str
+    untrusted_description: str
+    rating: float
+    open_hours: str
+    is_open: bool
+    price_band: int
+    distance_km: float
+    delivery_travel_minutes: int
+    warning: str | None = None
+    dishes: list[MenuDishItem]
+
+
+class SetCartItemRequest(BaseModel):
+    """Body for POST /api/cart/items and add_to_cart."""
+
+    dish_id: str
+    quantity: int = 1
+    replace_cart: bool = False
+
+
+class CartItemView(BaseModel):
+    """Line item inside a cart or order preview."""
+
+    dish_id: str
+    name: str
+    quantity: int
+    unit_price: int
+    line_total: int
+    veg_type: str
+    jain_friendly: bool
+    spice_level: int
+    allergens: list[str]
+    prep_minutes: int
+
+
+class CartView(BaseModel):
+    """Current cart state, totals, ETA, and guardrail warnings."""
+
+    restaurant_id: str | None = None
+    restaurant_name: str | None = None
+    is_open: bool | None = None
+    items: list[CartItemView]
+    item_count: int
+    subtotal: int
+    delivery_fee: int
+    total: int
+    eta_minutes: int | None = None
+    over_budget: bool = False
+    requires_high_value_ack: bool = False
+    warnings: list[str] = Field(default_factory=list)
+
+
+class OrderPreviewOutput(BaseModel):
+    """Order preview with single-use confirmation_id required by place_order."""
+
+    confirmation_id: str
+    restaurant_id: str
+    restaurant_name: str
+    items: list[CartItemView]
+    subtotal: int
+    delivery_fee: int
+    total: int
+    eta_minutes: int
+    expires_at: datetime
+    over_budget: bool
+    requires_high_value_ack: bool
+    warnings: list[str] = Field(default_factory=list)
+
+
+class PlaceOrderRequest(BaseModel):
+    """Body for POST /api/orders and place_order."""
+
+    confirmation_id: str
+    acknowledge_high_value: bool = False
+
+
+class OrderItemSnapshot(BaseModel):
+    """Frozen line-item snapshot stored inside a placed order."""
+
+    dish_id: str
+    name: str
+    quantity: int
+    unit_price: int
+    line_total: int
+    veg_type: str
+    jain_friendly: bool
+    spice_level: int
+    allergens: list[str]
+    prep_minutes: int
+
+
+class OrderView(BaseModel):
+    """Order status view computed lazily from placed_at and SIM_SPEED."""
+
+    order_id: str
+    restaurant_id: str
+    restaurant_name: str
+    status: str
+    cancellable: bool
+    items: list[OrderItemSnapshot]
+    subtotal: int
+    delivery_fee: int
+    total: int
+    eta_minutes: int
+    minutes_remaining: int
+    placed_at: datetime
+    cancelled_at: datetime | None = None

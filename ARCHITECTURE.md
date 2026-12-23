@@ -27,10 +27,16 @@ Created only by preview_order; bound to user + cart hash + expiry; single-use; v
 (Fill in from the final prompt/loop: ask ONE question only when a missing detail changes the outcome and is not in profile/request; otherwise search and act.)
 
 ## ETA
-eta = max(prep_minutes in cart) + ceil(haversine_km / AVG_SPEED_KMPH * 60) + HANDOFF_MIN. Constants in config.
+`eta = max(prep_minutes in cart) + ceil(haversine_km / AVG_SPEED_KMPH * 60) + HANDOFF_MIN` (`avg_speed_kmph = 20.0`, `handoff_minutes = 5`, `delivery_fee_rupees = 30` in `twiggy/config.py`). Uses `user.lat`/`user.lng` when set, else the city centroid (mean restaurant coordinates for `user.city`).
 
 ## Simulator
-Status computed on read from placed_at and SIM_SPEED. Cancel allowed before PREPARING.
+Lazy status computed on read from `(now - placed_at) * SIM_SPEED`:
+- `0 .. min(30s, 10% ETA)` -> `PLACED` (cancellable)
+- `.. min(120s, 25% ETA)` -> `ACCEPTED` (cancellable)
+- `.. 60% ETA` -> `PREPARING`
+- `.. 100% ETA` -> `OUT_FOR_DELIVERY`
+- `>= 100% ETA` -> `DELIVERED`
+Cancellation sets `cancelled_at` (`CANCELLED`) and is rejected (`NOT_CANCELLABLE`) once status reaches `PREPARING` or later.
 
 ## Trade-offs / limitations
 (Fill in as built.)

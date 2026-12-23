@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     sim_speed: float = 1.0
     high_value_threshold: int = 2000
     eval_token_enabled: bool = True
+    eval_token_rate_limit_per_min: int = 120
 
     # Delivery & ETA constants (documented in ARCHITECTURE.md and unit-tested)
     avg_speed_kmph: float = 20.0
