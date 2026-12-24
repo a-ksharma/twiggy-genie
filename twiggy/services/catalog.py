@@ -28,13 +28,24 @@ from twiggy.schemas import (
     SearchRestaurantsOutput,
 )
 from twiggy.services.auth import normalize_city
-from twiggy.services.eta import compute_travel_and_handoff, get_user_point
+from twiggy.services.eta import compute_travel_and_handoff, get_city_centroid, get_user_point
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
 def _tokenize(text: str) -> list[str]:
     return _TOKEN_RE.findall(text.lower())
+
+
+def _token_matches(token: str, haystack: str) -> bool:
+    """Match token or simple English plural stem against lowercased text."""
+    if token in haystack:
+        return True
+    if len(token) > 4 and token.endswith("ies"):
+        return f"{token[:-3]}y" in haystack
+    if len(token) > 3 and token.endswith("s"):
+        return token[:-1] in haystack
+    return False
 
 
 def search_restaurants(
@@ -60,9 +71,25 @@ def search_restaurants(
         raise TwiggyError(
             VALIDATION_ERROR, "max_price must be a positive integer.", status_code=400
         )
+    if max_eta_minutes is not None and max_eta_minutes <= 0:
+        raise TwiggyError(
+            VALIDATION_ERROR, "max_eta_minutes must be a positive integer.", status_code=400
+        )
+    if min_rating is not None and (min_rating < 0.0 or min_rating > 5.0):
+        raise TwiggyError(
+            VALIDATION_ERROR, "min_rating must be between 0 and 5.", status_code=400
+        )
     if limit < 1 or limit > 20:
         raise TwiggyError(
             VALIDATION_ERROR, "limit must be between 1 and 20.", status_code=400
+        )
+    if (min_spice is not None and (min_spice < 1 or min_spice > 5)) or (
+        max_spice is not None and (max_spice < 1 or max_spice > 5)
+    ):
+        raise TwiggyError(
+            VALIDATION_ERROR,
+            "Spice levels must be between 1 and 5.",
+            status_code=400,
         )
     if min_spice is not None and max_spice is not None and min_spice > max_spice:
         raise TwiggyError(
@@ -71,9 +98,9 @@ def search_restaurants(
             status_code=400,
         )
 
-    target_city = normalize_city(city) if city else user.city
+    target_city = normalize_city(city) if (city and city.strip()) else user.city
     effective_override_diet = "veg" if veg_only else None
-    if extra_diet:
+    if extra_diet and extra_diet.strip():
         # Apply stricter of veg_only and explicit extra_diet.
         from twiggy.policy.diet import stricter_diet
 
@@ -92,7 +119,11 @@ def search_restaurants(
         stmt = stmt.where(Restaurant.rating >= float(min_rating))
 
     restaurants = list(db.scalars(stmt).all())
-    user_lat, user_lng = get_user_point(db, user)
+    # When searching a different city than the user's profile city, compute ETA from that city's centroid.
+    if target_city.lower() != user.city.lower():
+        user_lat, user_lng = get_city_centroid(db, target_city)
+    else:
+        user_lat, user_lng = get_user_point(db, user)
 
     cuisine_filter = cuisine.strip().lower() if cuisine else None
     query_tokens = _tokenize(query) if query else []
@@ -132,10 +163,14 @@ def search_restaurants(
 
             dish_name_lower = dish.name.lower()
             combined_haystack = f"{rest_haystack} {dish_name_lower}"
-            if query_tokens and not all(tok in combined_haystack for tok in query_tokens):
+            if query_tokens and not all(
+                _token_matches(tok, combined_haystack) for tok in query_tokens
+            ):
                 continue
 
-            dish_name_hits = sum(1 for tok in query_tokens if tok in dish_name_lower)
+            dish_name_hits = sum(
+                1 for tok in query_tokens if _token_matches(tok, dish_name_lower)
+            )
             dish_summary = DishSummary(
                 id=dish.id,
                 name=dish.name,

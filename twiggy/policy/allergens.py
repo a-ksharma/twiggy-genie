@@ -53,7 +53,13 @@ ALLERGEN_SYNONYMS: dict[str, str] = {
     "cashew": "tree_nut",
     "cashews": "tree_nut",
     "walnut": "tree_nut",
+    "walnuts": "tree_nut",
     "pistachio": "tree_nut",
+    "pistachios": "tree_nut",
+    "hazelnut": "tree_nut",
+    "hazelnuts": "tree_nut",
+    "pecan": "tree_nut",
+    "pecans": "tree_nut",
 }
 
 

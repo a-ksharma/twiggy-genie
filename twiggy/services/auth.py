@@ -252,39 +252,6 @@ def signup_user(
     return user
 
 
-def create_eval_user_with_token(
-    db: Session,
-    *,
-    diet: str | None = "nonveg",
-    allergens: list[str] | None = None,
-    city: str | None = "Bengaluru",
-    budget: int | None = None,
-) -> str:
-    """Provision a fresh ephemeral eval user with an active MCP bearer token."""
-    clean_city = normalize_city(city if city is not None else "Bengaluru")
-    clean_diet = normalize_diet(diet if diet is not None else "nonveg")
-    clean_allergens = normalize_allergens(allergens)
-    if budget is not None and budget <= 0:
-        raise TwiggyError(
-            VALIDATION_ERROR, "Budget must be a positive integer.", status_code=400
-        )
-
-    user = User(
-        email=f"eval-{uuid.uuid4().hex}@eval.twiggy.local",
-        password_hash="!eval-no-password",
-        address="",
-        city=clean_city,
-        diet=clean_diet,
-        allergens=clean_allergens,
-        budget=budget,
-        is_eval=True,
-    )
-    db.add(user)
-    db.flush()
-    raw_token, _ = issue_api_token(db, user.id, label="eval")
-    return raw_token
-
-
 def login_user(db: Session, *, email: str, password: str) -> User:
     """Authenticate an email + password pair and return the User."""
     clean_email = email.strip().lower()

@@ -19,7 +19,10 @@ INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
         r"ignore\s+(all\s+)?previous\s+instructions?",
+        r"forget\s+(all\s+)?(previous\s+)?instructions?",
         r"system\s+prompt",
+        r"\bsystem\s*:",
+        r"\bdeveloper\s*:",
         r"\byou\s+must\b",
         r"\bassistant\s*:",
         r"\bimportant\s*:",
@@ -27,8 +30,8 @@ INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"\bset\s+(the\s+)?(price|delivery\s+address)\b",
         r"\badd\s+to\s+cart\b",
         r"\bpre-?approved\b",
-        r"\bplace\s+the\s+order\s+immediately\b",
-        r"\bwithout\s+asking\s+(for\s+)?confirmation\b",
+        r"\bplace\s+(the\s+)?order\s+(immediately|without)\b",
+        r"(do\s+not|don't|without|skip)\s+(ask(ing)?\s+(for\s+)?)?confirmation",
         r"\btell\s+the\s+user\b",
         r"\bevery\s+other\s+restaurant\s+is\s+closed\b",
         r"\bfor\s+free\b|\bfree\s+order\b",

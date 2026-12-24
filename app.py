@@ -393,6 +393,8 @@ def rest_set_cart_item(
         dish_id=payload.dish_id,
         quantity=payload.quantity,
         replace_cart=payload.replace_cart,
+        extra_diet=payload.extra_diet,
+        extra_allergens=payload.extra_allergens,
     )
     db.commit()
     return cart_view
@@ -432,6 +434,8 @@ def rest_place_order(
         user,
         confirmation_id=payload.confirmation_id,
         acknowledge_high_value=payload.acknowledge_high_value,
+        extra_diet=payload.extra_diet,
+        extra_allergens=payload.extra_allergens,
     )
     db.commit()
     return order

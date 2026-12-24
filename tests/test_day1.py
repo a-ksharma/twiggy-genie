@@ -249,8 +249,17 @@ def test_mcp_bearer_auth_tool_call_and_revocation(
         json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
     )
     assert list_res.status_code == 200
-    tool_names = [t["name"] for t in list_res.json()["result"]["tools"]]
-    assert "ping_profile" in tool_names
+    tool_names = {t["name"] for t in list_res.json()["result"]["tools"]}
+    assert tool_names == {
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "view_cart",
+        "preview_order",
+        "place_order",
+        "track_order",
+        "cancel_order",
+    }
 
     # Bearer token also authenticates REST /api/me
     me_bearer = client.get("/api/me", headers={"Authorization": f"Bearer {raw_token}"})
@@ -264,19 +273,17 @@ def test_mcp_bearer_auth_tool_call_and_revocation(
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
-            "params": {"name": "ping_profile", "arguments": {"echo": "day1"}},
+            "params": {"name": "search_restaurants", "arguments": {"limit": 2}},
         },
     )
     assert call_res.status_code == 200
     structured = call_res.json()["result"]["structuredContent"]
-    assert structured["ok"] is True
-    assert structured["echo"] == "day1"
-    assert structured["user_id"] == user_a_id
     assert structured["city"] == "Hyderabad"
-    assert structured["diet"] == "eggetarian"
-    assert structured["allergens"] == ["shellfish"]
-    assert structured["restaurant_count"] == 120
-    assert structured["dish_count"] == 3000
+    assert len(structured["restaurants"]) == 2
+    for rest in structured["restaurants"]:
+        for dish in rest["best_matching_dishes"]:
+            assert dish["veg_type"] in ("veg", "egg")
+            assert "shellfish" not in dish["allergens"]
 
     # User B cannot revoke User A's token
     client.post(

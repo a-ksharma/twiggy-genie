@@ -52,6 +52,8 @@ def dish_name_allergens(dish_name: str) -> set[str]:
     for idx, word in enumerate(words):
         if word in ALLERGEN_SYNONYMS:
             found.add(ALLERGEN_SYNONYMS[word])
+        elif len(word) > 3 and word.endswith("s") and word[:-1] in ALLERGEN_SYNONYMS:
+            found.add(ALLERGEN_SYNONYMS[word[:-1]])
         if idx + 1 < len(words):
             bigram = f"{word} {words[idx + 1]}"
             if bigram in ALLERGEN_SYNONYMS:

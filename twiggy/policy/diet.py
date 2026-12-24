@@ -48,7 +48,7 @@ def normalize_diet_level(raw_diet: str) -> str:
 def stricter_diet(profile_diet: str, override_diet: str | None = None) -> str:
     """Return the stricter of profile_diet and an optional request override."""
     base = normalize_diet_level(profile_diet)
-    if not override_diet:
+    if not override_diet or not override_diet.strip():
         return base
     override = normalize_diet_level(override_diet)
     return override if DIET_STRICTNESS[override] > DIET_STRICTNESS[base] else base

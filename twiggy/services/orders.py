@@ -200,7 +200,7 @@ def track_order(
         order = db.scalar(
             select(Order)
             .where(Order.user_id == user.id)
-            .order_by(Order.placed_at.desc())
+            .order_by(Order.placed_at.desc(), Order.id.desc())
         )
     if order is None:
         raise TwiggyError(NOT_FOUND, "Order not found.", status_code=404)

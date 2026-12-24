@@ -176,6 +176,8 @@ class SetCartItemRequest(BaseModel):
     dish_id: str
     quantity: int = 1
     replace_cart: bool = False
+    extra_diet: str | None = None
+    extra_allergens: list[str] | None = None
 
 
 class CartItemView(BaseModel):
@@ -232,6 +234,57 @@ class PlaceOrderRequest(BaseModel):
 
     confirmation_id: str
     acknowledge_high_value: bool = False
+    extra_diet: str | None = None
+    extra_allergens: list[str] | None = None
+
+
+class SearchRestaurantsInput(BaseModel):
+    """Typed input schema for the search_restaurants MCP tool."""
+
+    query: str | None = None
+    cuisine: str | None = None
+    veg_only: bool = False
+    max_price: int | None = Field(default=None, gt=0)
+    min_rating: float | None = Field(default=None, ge=0.0, le=5.0)
+    max_eta_minutes: int | None = Field(default=None, gt=0)
+    min_spice: int | None = Field(default=None, ge=1, le=5)
+    max_spice: int | None = Field(default=None, ge=1, le=5)
+    include_closed: bool = False
+    city: str | None = None
+    limit: int = Field(default=5, ge=1, le=20)
+    extra_diet: str | None = None
+    extra_allergens: list[str] | None = None
+
+
+class GetMenuInput(BaseModel):
+    """Typed input schema for the get_menu MCP tool."""
+
+    restaurant_id: str
+    extra_diet: str | None = None
+    extra_allergens: list[str] | None = None
+
+
+class ViewCartInput(BaseModel):
+    """Typed input schema for the view_cart MCP tool."""
+
+
+class PreviewOrderInput(BaseModel):
+    """Typed input schema for the preview_order MCP tool."""
+
+    extra_diet: str | None = None
+    extra_allergens: list[str] | None = None
+
+
+class TrackOrderInput(BaseModel):
+    """Typed input schema for the track_order MCP tool."""
+
+    order_id: str | None = None
+
+
+class CancelOrderInput(BaseModel):
+    """Typed input schema for the cancel_order MCP tool."""
+
+    order_id: str
 
 
 class OrderItemSnapshot(BaseModel):

@@ -140,7 +140,7 @@ def verify_confirmation_for_cart(
         db, user_id=user_id, confirmation_id=confirmation_id, now=now
     )
 
-    if conf.cart_hash != current_cart_hash:
+    if conf.cart_hash != current_cart_hash or int(conf.total) != int(current_total):
         raise TwiggyError(
             CART_CHANGED,
             "Your cart changed after preview_order. Run preview_order again.",
