@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 import json
+import time
 from typing import Any
 
 from mcp.shared._httpx_utils import McpHttpClientFactory
@@ -148,10 +149,13 @@ async def run_genie_turn(
     ]
 
     tool_call_count = 0
+    search_call_count = 0
+    turn_started = time.monotonic()
     latest_cart: dict[str, Any] | None = None
     latest_order: dict[str, Any] | None = None
     reply_chunks: list[str] = []
     tools: list[dict[str, Any]] | None = None
+    search_tool_msg_indices: list[int] = []
 
     try:
         async with TwiggyMCPClient(
@@ -162,8 +166,13 @@ async def run_genie_turn(
             tools = await mcp_client.list_openai_tools()
 
             for step in range(step_limit):
-                # On the final step, keep tools schema for message validity but force no tool calls.
-                is_final_step = step == step_limit - 1
+                # Force final text summary on the last step, after 3 searches, or near Vercel deadline.
+                elapsed_sec = time.monotonic() - turn_started
+                is_final_step = (
+                    step == step_limit - 1
+                    or search_call_count >= 3
+                    or elapsed_sec >= 35.0
+                )
                 round_response: dict[str, Any] | None = None
 
                 stream_kwargs: dict[str, Any] = {}
@@ -318,9 +327,19 @@ async def run_genie_turn(
                             latest_order = tool_res.structured
                             yield {"event": "order", "data": latest_order}
 
+                    if fn_name in ("search_restaurants", "get_menu"):
+                        search_call_count += 1
+                    if fn_name in ("search_restaurants", "get_menu", "add_to_cart", "preview_order"):
+                        # Compact older search/menu outputs once a newer lookup or cart step completes.
+                        for old_idx in search_tool_msg_indices:
+                            messages[old_idx]["content"] = "[earlier search summary compacted]"
+                        search_tool_msg_indices.clear()
+
                     messages.append(
                         {"role": "tool", "tool_call_id": tc_id, "content": tool_res.text}
                     )
+                    if fn_name in ("search_restaurants", "get_menu"):
+                        search_tool_msg_indices.append(len(messages) - 1)
 
             fallback_text = (
                 "".join(reply_chunks).strip()

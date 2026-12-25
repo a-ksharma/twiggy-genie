@@ -19,6 +19,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 import random
+import time
 from typing import Any
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
@@ -121,6 +122,7 @@ class GroqLLMClient:
         )
         self.timeout = settings.llm_timeout_seconds if timeout is None else float(timeout)
         self._client: AsyncOpenAI | None = None
+        self._cooldown_until: dict[str, float] = {}
 
     def _get_client(self) -> AsyncOpenAI:
         if not self.api_key:
@@ -153,14 +155,18 @@ class GroqLLMClient:
         candidate_models = [self.model]
         if self.fallback_model and self.fallback_model != self.model:
             candidate_models.append(self.fallback_model)
+        now_mono = time.monotonic()
+        active_models = [m for m in candidate_models if now_mono >= self._cooldown_until.get(m, 0.0)]
+        cooled_models = [m for m in candidate_models if now_mono < self._cooldown_until.get(m, 0.0)]
+        ordered_models = [*active_models, *cooled_models]
 
         last_exc: Exception | None = None
         last_was_tool_schema_400 = False
         total_backoff_slept = 0.0
-        max_round_backoff = 10.0
-        for model_idx, model_name in enumerate(candidate_models):
-            is_fallback = model_idx > 0
-            has_more_models = model_idx + 1 < len(candidate_models)
+        max_round_backoff = 6.0
+        for model_idx, model_name in enumerate(ordered_models):
+            is_fallback = model_name != self.model
+            has_more_models = model_idx + 1 < len(ordered_models)
             for attempt in range(self.max_retries):
                 emitted_any = False
                 try:
@@ -181,7 +187,9 @@ class GroqLLMClient:
                     if emitted_any:
                         raise
                     wait_sec = _compute_backoff_seconds(attempt, exc)
-                    # Switch immediately to fallback model's separate bucket if wait > 2.5s.
+                    # Record short cooldown so subsequent steps in this turn skip exhausted buckets.
+                    if wait_sec > 2.5 or attempt + 1 >= self.max_retries:
+                        self._cooldown_until[model_name] = time.monotonic() + max(10.0, wait_sec)
                     if has_more_models and wait_sec > 2.5:
                         break
                     if (

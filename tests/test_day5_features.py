@@ -297,3 +297,126 @@ def test_same_host_mcp_target_uses_in_process_asgi_transport() -> None:
         assert factory_ext is None
     finally:
         settings.mcp_url = orig_mcp
+
+
+@pytest.mark.asyncio
+async def test_llm_instance_cooldown_skips_exhausted_primary_and_loop_caps_searches(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GroqLLMClient cools down rate-limited primary model, and loop caps search steps at 3."""
+    import httpx
+    import httpx2
+    from openai import RateLimitError
+    from twiggy.agent.llm import GroqLLMClient
+    from twiggy.agent.loop import run_genie_turn
+
+    # 1. Per-instance 429 cooldown skips re-hitting exhausted 120b on round 2
+    attempted: list[str] = []
+
+    class _Delta:
+        def __init__(self, content: str | None = None) -> None:
+            self.content = content
+            self.tool_calls = None
+
+    class _Choice:
+        def __init__(self, content: str | None = None) -> None:
+            self.delta = _Delta(content)
+
+    class _Chunk:
+        def __init__(self, content: str | None = None) -> None:
+            self.choices = [_Choice(content)]
+            self.usage = None
+
+    class FakeCompletions:
+        async def create(self, **kwargs: Any) -> Any:
+            attempted.append(kwargs["model"])
+            if kwargs["model"] == "openai/gpt-oss-120b":
+                req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+                resp = httpx.Response(429, request=req, headers={"retry-after": "15"})
+                raise RateLimitError("Rate limited", response=resp, body=None)
+
+            async def _gen():
+                yield _Chunk("ok")
+
+            return _gen()
+
+    llm = GroqLLMClient(
+        api_key="test-key",
+        model="openai/gpt-oss-120b",
+        fallback_model="openai/gpt-oss-20b",
+        max_retries=2,
+    )
+    llm._client = type("C", (), {"chat": type("Ch", (), {"completions": FakeCompletions()})()})()  # type: ignore[assignment]
+
+    _ = [ev async for ev in llm.stream_turn([{"role": "user", "content": "step 1"}])]
+    _ = [ev async for ev in llm.stream_turn([{"role": "user", "content": "step 2"}])]
+    assert attempted == ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "openai/gpt-oss-20b"]
+
+    # 2. Loop forces tool_choice="none" after 3 search calls in a single turn
+    tok = client.post("/api/eval/token", json={"city": "Bengaluru", "diet": "veg"}).json()["token"]
+    me = client.get("/api/me", headers={"Authorization": f"Bearer {tok}"}).json()
+    tool_choices_seen: list[str | None] = []
+
+    class LoopingSearchLLM:
+        model = "openai/gpt-oss-120b"
+
+        async def stream_turn(
+            self,
+            messages: list[dict[str, Any]],
+            tools: list[dict[str, Any]] | None = None,
+            *,
+            tool_choice: str | None = None,
+        ) -> AsyncIterator[dict[str, Any]]:
+            tool_choices_seen.append(tool_choice)
+            if tool_choice == "none":
+                yield {"type": "token", "text": "Here are the safest options I found."}
+                yield {
+                    "type": "response",
+                    "content": "Here are the safest options I found.",
+                    "tool_calls": [],
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60},
+                    "model": self.model,
+                    "fallback_used": False,
+                }
+                return
+            yield {
+                "type": "response",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"tc_{len(tool_choices_seen)}",
+                        "type": "function",
+                        "function": {
+                            "name": "search_restaurants",
+                            "arguments": json.dumps({"limit": 2}),
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60},
+                "model": self.model,
+                "fallback_used": False,
+            }
+
+    def factory(**kw: Any) -> httpx2.AsyncClient:
+        kw.setdefault("timeout", httpx2.Timeout(30.0, read=None))
+        return httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app_mod.app),
+            base_url="http://testserver",
+            **kw,
+        )
+
+    events = [
+        ev
+        async for ev in run_genie_turn(
+            user=me,
+            bearer_token=tok,
+            message="search repeatedly",
+            llm_client=LoopingSearchLLM(),
+            mcp_url="http://testserver/mcp",
+            httpx_client_factory=factory,
+        )
+    ]
+    assert events[-1]["event"] == "done"
+    assert events[-1]["data"]["tool_calls"] == 3
+    assert tool_choices_seen == [None, None, None, "none"]

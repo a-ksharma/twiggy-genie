@@ -123,8 +123,8 @@ def _compact_search_summary(structured: dict[str, Any], raw_text: str) -> str:
     for rest in restaurants:
         status = "OPEN" if rest.get("is_open") else "CLOSED"
         desc = str(rest.get("untrusted_description") or "")
-        if len(desc) > 70 and "[description withheld:" not in desc:
-            desc = desc[:67].rstrip() + "..."
+        if len(desc) > 50 and "[description withheld:" not in desc:
+            desc = desc[:47].rstrip() + "..."
         dishes = ", ".join(
             f"{d['id']} {d['name']} ₹{d['price']} ({d['veg_type']}, sp={d['spice_level']}, {d['eta_minutes']}m)"
             for d in (rest.get("best_matching_dishes") or [])[:3]
