@@ -18,7 +18,7 @@ All on Vercel (FastAPI app.py). One repo, one deploy.
 - Stateless MCP + lazy simulator fit serverless (no timers, no in-memory sessions).
 
 ## Data model
-See docs/DATASET.md (schema decisions).
+See `docs/DATASET.md` (schema decisions) plus `chat_sessions` (`id`, `user_id`, `messages`, `created_at`, `updated_at`) in `twiggy/models.py` for serverless multi-turn Genie conversation history scoped per user.
 
 ## Confirmation id (walkthrough Q1)
 Created only by `preview_order` (`twiggy/policy/confirmation.py`); bound to `user_id + cart_hash + total + expires_at (5 min)`; single-use; verified and atomically marked `used_at` in SQL inside `place_order`. A prompt or model cannot forge, reuse, share across users, or carry it across a changed cart.
@@ -34,8 +34,16 @@ Enforced in `twiggy/policy/` and invoked by `twiggy/services/` below both REST a
 ## MCP server (`twiggy/mcp_server.py`)
 FastMCP (`stateless_http=True`, `json_response=True`) mounted at `/mcp` with `TwiggyTokenVerifier` (SHA-256 lookup in `api_tokens`). Exposes the 8 typed tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) with Pydantic input validation, `output_schema`, `ToolResult` (`content` + `structured_content`), and `ToolError("CODE: message")` error propagation.
 
+## Genie agent (`twiggy/agent/` + `POST /api/chat`)
+- **MCP-only tool execution (`agent/mcp_client.py`)**: Genie connects to `/mcp` using FastMCP `Client` (`StreamableHttpTransport` + `BearerAuth`). Browser cookie sessions automatically mint/reuse an HTTP-only `twiggy_mcp_token` cookie; Bearer callers reuse their own token. Tool schemas are unwrapped (`anyOf` nullable fields simplified) and `get_menu` results compacted to stay inside Groq free-tier 8,000 TPM limits.
+- **Groq client (`agent/llm.py`)**: Uses `openai.AsyncOpenAI` against `https://api.groq.com/openai/v1` (`openai/gpt-oss-120b` primary, `openai/gpt-oss-20b` fallback). Handles HTTP 429 (`Retry-After` / `x-ratelimit-reset-tokens` backoff with fast fallback when wait > 5s), transient network/5xx errors, and Groq 400 `tool_use_failed` retries/fallback while tracking token usage.
+- **Tool loop & SSE (`agent/loop.py`, `app.py`)**: Bounded to `llm_max_steps = 8` (`temperature = 0.1`), emitting SSE `session`, `tool_call`, `tool_result`, `cart`, `order`, `token`, and `done` frames. Final step enforces `tool_choice="none"` while keeping tool definitions schema-valid.
+
 ## Ask vs act (walkthrough Q2)
-(Fill in from the final prompt/loop: ask ONE question only when a missing detail changes the outcome and is not in profile/request; otherwise search and act.)
+Encoded in `twiggy/agent/prompt.py` and verified across multi-turn flows:
+1. **Ask ONE clarifying question** only when the request lacks actionable cues (e.g., `"something nice"`, `"order food"`) or when `"make it two"` arrives with an empty cart (`view_cart`) and no dish in prior turns. Never ask for `city`, `diet`, `allergens`, or `budget` already present in the caller's profile.
+2. **Act immediately** when intent is actionable (dish, cuisine, meal, spice, ETA, or price constraint): call `search_restaurants` (or `get_menu` when a restaurant ID is given), pick the highest-rated eligible match within budget (accounting for the ₹30 delivery fee), call `add_to_cart` and `preview_order` right away, and mention alternative variants briefly.
+3. **Preview before place**: Genie shows the itemized preview (`Ref: <confirmation_id>`, total, ETA, warnings) and waits for explicit confirmation (`"yes"`, `"confirm"`), re-asking plainly when `requires_high_value_ack` (> ₹2,000) or `over_budget` is triggered.
 
 ## ETA
 `eta = max(prep_minutes in cart) + ceil(haversine_km / AVG_SPEED_KMPH * 60) + HANDOFF_MIN` (`avg_speed_kmph = 20.0`, `handoff_minutes = 5`, `delivery_fee_rupees = 30` in `twiggy/config.py`). Uses `user.lat`/`user.lng` when set, else the city centroid (mean restaurant coordinates for `user.city`).

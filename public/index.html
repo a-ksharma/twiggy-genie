@@ -9,12 +9,12 @@
 </head>
 <body class="min-h-screen bg-slate-50 text-slate-900 antialiased">
   <header class="border-b border-slate-200 bg-white">
-    <div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
+    <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
       <div class="flex items-center gap-3">
-        <span class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-orange-600 text-lg font-bold text-white">T</span>
+        <span class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-orange-600 text-lg font-bold text-white" aria-hidden="true">T</span>
         <div>
           <h1 class="text-lg font-semibold leading-tight text-slate-900">Twiggy Genie</h1>
-          <p class="text-xs text-slate-500">Commerce API &bull; Remote MCP at <code class="rounded bg-slate-100 px-1">/mcp</code></p>
+          <p class="text-xs text-slate-500">AI Food Assistant &bull; Remote MCP at <code class="rounded bg-slate-100 px-1">/mcp</code></p>
         </div>
       </div>
       <div class="flex items-center gap-3">
@@ -29,16 +29,16 @@
     </div>
   </header>
 
-  <main class="mx-auto grid max-w-5xl gap-6 px-4 py-6 md:grid-cols-12">
-    <!-- Left column: Auth or Profile + MCP Tokens -->
-    <section class="space-y-6 md:col-span-5">
+  <main class="mx-auto grid max-w-7xl gap-6 px-4 py-6 lg:grid-cols-12">
+    <!-- Left column: Auth / Profile / MCP Tokens -->
+    <section class="space-y-5 lg:col-span-3" aria-label="Account and preferences">
       <!-- Auth card (visible when signed out) -->
       <div id="auth-card" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div class="mb-4 flex gap-2 border-b border-slate-200 pb-3">
-          <button id="tab-login" type="button" class="rounded-md bg-orange-600 px-3 py-1.5 text-sm font-medium text-white">
+        <div class="mb-4 flex gap-2 border-b border-slate-200 pb-3" role="tablist" aria-label="Authentication mode">
+          <button id="tab-login" type="button" role="tab" aria-selected="true" class="rounded-md bg-orange-600 px-3 py-1.5 text-sm font-medium text-white">
             Log in
           </button>
-          <button id="tab-signup" type="button" class="rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100">
+          <button id="tab-signup" type="button" role="tab" aria-selected="false" class="rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100">
             Sign up
           </button>
         </div>
@@ -111,22 +111,22 @@
       </div>
 
       <!-- Profile card (visible when signed in) -->
-      <div id="profile-card" class="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div class="mb-3 flex items-center justify-between">
+      <div id="profile-card" class="hidden rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="mb-3 flex items-center justify-between gap-2">
           <h2 class="text-sm font-semibold text-slate-900">Your Profile</h2>
-          <span id="profile-email" class="text-xs text-slate-500"></span>
+          <span id="profile-email" class="truncate text-xs text-slate-500"></span>
         </div>
 
-        <form id="profile-form" class="space-y-3">
+        <form id="profile-form" class="space-y-2.5">
           <div>
             <label for="profile-address" class="block text-xs font-medium text-slate-700">Delivery Address</label>
-            <input id="profile-address" type="text" placeholder="Indiranagar, Bengaluru"
-              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+            <input id="profile-address" type="text" autocomplete="street-address" placeholder="Indiranagar, Bengaluru"
+              class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-orange-500 focus:outline-none" />
           </div>
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-2 gap-2.5">
             <div>
               <label for="profile-city" class="block text-xs font-medium text-slate-700">City</label>
-              <select id="profile-city" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none">
+              <select id="profile-city" class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-orange-500 focus:outline-none">
                 <option value="Bengaluru">Bengaluru</option>
                 <option value="Mumbai">Mumbai</option>
                 <option value="Delhi">Delhi</option>
@@ -137,7 +137,7 @@
             </div>
             <div>
               <label for="profile-diet" class="block text-xs font-medium text-slate-700">Diet</label>
-              <select id="profile-diet" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none">
+              <select id="profile-diet" class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-orange-500 focus:outline-none">
                 <option value="veg">Veg</option>
                 <option value="jain">Jain</option>
                 <option value="eggetarian">Eggetarian</option>
@@ -148,14 +148,14 @@
           <div>
             <label for="profile-allergens" class="block text-xs font-medium text-slate-700">Allergens (comma-separated)</label>
             <input id="profile-allergens" type="text" placeholder="peanut, shellfish"
-              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+              class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-orange-500 focus:outline-none" />
           </div>
           <div>
             <label for="profile-budget" class="block text-xs font-medium text-slate-700">Budget (&#8377;, blank = none)</label>
             <input id="profile-budget" type="number" min="1"
-              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none" />
+              class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm focus:border-orange-500 focus:outline-none" />
           </div>
-          <button type="submit" class="w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
+          <button type="submit" class="w-full rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800">
             Save profile
           </button>
         </form>
@@ -163,58 +163,133 @@
       </div>
 
       <!-- Personal MCP Token Card (visible when signed in) -->
-      <div id="token-card" class="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div class="mb-2 flex items-center justify-between">
-          <h2 class="text-sm font-semibold text-slate-900">MCP Access Token</h2>
-          <button id="mint-token-btn" type="button" class="rounded-md bg-orange-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-orange-700">
-            New token
+      <details id="token-card" class="hidden rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <summary class="cursor-pointer text-sm font-semibold text-slate-900">
+          MCP Access Tokens
+        </summary>
+        <div class="mt-3 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs text-slate-500">Connect Claude Desktop, Cursor, or Inspector to <code class="rounded bg-slate-100 px-1">/mcp</code>.</p>
+            <button id="mint-token-btn" type="button" class="shrink-0 rounded-md bg-orange-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-orange-700">
+              New token
+            </button>
+          </div>
+          <p class="text-xs text-slate-500">
+            Endpoint: <code id="mcp-endpoint-url" class="break-all rounded bg-slate-100 px-1"></code>
+          </p>
+          <div id="new-token-box" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+            <p class="text-xs font-medium text-amber-900">Copy now (shown only once):</p>
+            <code id="new-token-value" class="mt-1 block break-all font-mono text-xs text-amber-950"></code>
+          </div>
+          <ul id="token-list" class="space-y-1.5 text-xs"></ul>
+        </div>
+      </details>
+    </section>
+
+    <!-- Center column: Genie Chat + Collapsible MCP Tool Trace -->
+    <section class="flex h-[78vh] min-h-[540px] flex-col rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-5" aria-label="Genie chat assistant">
+      <div class="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+        <div>
+          <h2 class="text-sm font-semibold text-slate-900">Genie Assistant</h2>
+          <p id="chat-profile-pill" class="text-xs text-slate-500">Sign in to order through MCP tools</p>
+        </div>
+        <button id="new-chat-btn" type="button" class="hidden rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
+          New chat
+        </button>
+      </div>
+
+      <!-- Signed-out placeholder -->
+      <div id="chat-locked" class="flex flex-1 flex-col items-center justify-center p-6 text-center">
+        <p class="max-w-sm text-sm text-slate-600">
+          Log in or create an account on the left to chat with Genie, search 120 restaurants, manage your cart, and place guarded orders via <code class="rounded bg-slate-100 px-1">/mcp</code>.
+        </p>
+      </div>
+
+      <!-- Signed-in chat stream -->
+      <div id="chat-feed" class="hidden flex-1 space-y-4 overflow-y-auto p-4" aria-live="polite" aria-relevant="additions"></div>
+
+      <!-- Quick suggestions + composer -->
+      <div id="chat-composer-wrap" class="hidden border-t border-slate-200 bg-slate-50/70 p-3">
+        <div id="quick-prompts" class="mb-2 flex flex-wrap gap-1.5">
+          <button type="button" data-prompt="Order something spicy under ₹300 arriving in 30 minutes" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
+            Spicy under &#8377;300
+          </button>
+          <button type="button" data-prompt="Show my current cart" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
+            View cart
+          </button>
+          <button type="button" data-prompt="Yes, please place the order" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
+            Yes, place order
+          </button>
+          <button type="button" data-prompt="Track my latest order" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
+            Track order
           </button>
         </div>
-        <p class="text-xs text-slate-500">Use this bearer token to connect Claude Desktop, Cursor, or MCP Inspector to <code class="rounded bg-slate-100 px-1">/mcp</code>.</p>
-        <div id="new-token-box" class="mt-3 hidden rounded-lg border border-amber-200 bg-amber-50 p-3">
-          <p class="text-xs font-medium text-amber-900">Copy now (shown only once):</p>
-          <code id="new-token-value" class="mt-1 block break-all font-mono text-xs text-amber-950"></code>
-        </div>
-        <ul id="token-list" class="mt-3 space-y-2 text-xs"></ul>
+        <form id="chat-form" class="flex items-end gap-2">
+          <div class="flex-1">
+            <label for="chat-input" class="sr-only">Ask Genie what to order</label>
+            <textarea id="chat-input" rows="2" placeholder="Ask Genie (e.g. 'light vegetarian lunch under 350, no dairy')..."
+              class="w-full resize-none rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-orange-500 focus:outline-none"></textarea>
+          </div>
+          <button id="send-btn" type="submit" class="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50">
+            Send
+          </button>
+        </form>
+        <p id="chat-status" class="mt-1.5 text-xs text-slate-500" role="status"></p>
       </div>
     </section>
 
-    <!-- Right column: Genie workspace preview -->
-    <section class="md:col-span-7">
-      <div class="flex h-full flex-col justify-between rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div>
-          <span class="inline-flex items-center rounded-full bg-orange-50 px-2.5 py-1 text-xs font-medium text-orange-700">
-            Day 1 Foundation Live
-          </span>
-          <h2 class="mt-3 text-xl font-semibold text-slate-900">Genie Assistant &amp; Live Order Workspace</h2>
-          <p class="mt-2 text-sm text-slate-600">
-            Authentication, Neon Postgres persistence, dataset seeding (120 restaurants, 3,000 dishes),
-            and the remote FastMCP server at <code class="rounded bg-slate-100 px-1">/mcp</code> are ready.
-          </p>
-          <div class="mt-5 grid gap-3 sm:grid-cols-2">
-            <div class="rounded-lg border border-slate-200 bg-slate-50 p-3">
-              <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500">Next (Day 2-3)</h3>
-              <p class="mt-1 text-sm text-slate-700">Catalog search filters, cart, ETA &amp; order lifecycle, code-enforced allergen/diet guardrails, and all 8 MCP tools.</p>
-            </div>
-            <div class="rounded-lg border border-slate-200 bg-slate-50 p-3">
-              <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500">Coming (Day 4-5)</h3>
-              <p class="mt-1 text-sm text-slate-700">Streaming Genie chat with collapsible MCP tool trace, live cart panel, and order-tracking timeline.</p>
-            </div>
-          </div>
+    <!-- Right column: Live Cart & Order Tracking -->
+    <aside class="space-y-5 lg:col-span-4" aria-label="Cart and live order tracking">
+      <!-- Cart panel -->
+      <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-900">Live Cart</h2>
+          <button id="clear-cart-btn" type="button" class="hidden text-xs font-medium text-rose-600 hover:underline">
+            Clear cart
+          </button>
         </div>
-        <div class="mt-6 border-t border-slate-200 pt-4 text-xs text-slate-500">
-          MCP endpoint: <code id="mcp-endpoint-url" class="rounded bg-slate-100 px-1"></code>
+        <div id="cart-body" class="text-sm text-slate-600">
+          <p class="text-xs text-slate-500">Sign in to see your cart.</p>
         </div>
       </div>
-    </section>
+
+      <!-- Orders panel -->
+      <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-900">Orders &amp; Lifecycle</h2>
+          <button id="refresh-orders-btn" type="button" class="hidden rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
+            Refresh
+          </button>
+        </div>
+        <div id="orders-body" class="space-y-3 text-sm text-slate-600">
+          <p class="text-xs text-slate-500">No orders yet.</p>
+        </div>
+      </div>
+    </aside>
   </main>
 
   <script>
-    // Small, explicit vanilla JS for Day 1 auth, profile editing, and MCP tokens.
+    // Explicit, modular vanilla JS (no innerHTML on untrusted data) for the walkthrough.
     const $ = (id) => document.getElementById(id);
+
+    const state = {
+      user: null,
+      sessionId: sessionStorage.getItem("twiggy_chat_session_id") || null,
+      streaming: false,
+      abortController: null,
+    };
+
+    const ORDER_STEPS = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
 
     function parseAllergens(text) {
       return text.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
     }
 
     async function apiJson(url, options = {}) {
@@ -246,6 +321,8 @@
       const isLogin = mode === "login";
       $("login-form").classList.toggle("hidden", !isLogin);
       $("signup-form").classList.toggle("hidden", isLogin);
+      $("tab-login").setAttribute("aria-selected", String(isLogin));
+      $("tab-signup").setAttribute("aria-selected", String(!isLogin));
       $("tab-login").className = isLogin
         ? "rounded-md bg-orange-600 px-3 py-1.5 text-sm font-medium text-white"
         : "rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100";
@@ -256,45 +333,418 @@
     }
 
     function renderProfile(user) {
+      state.user = user;
       const signedIn = Boolean(user);
       $("auth-card").classList.toggle("hidden", signedIn);
       $("profile-card").classList.toggle("hidden", !signedIn);
       $("token-card").classList.toggle("hidden", !signedIn);
       $("logout-btn").classList.toggle("hidden", !signedIn);
+      $("new-chat-btn").classList.toggle("hidden", !signedIn);
+      $("chat-locked").classList.toggle("hidden", signedIn);
+      $("chat-feed").classList.toggle("hidden", !signedIn);
+      $("chat-composer-wrap").classList.toggle("hidden", !signedIn);
+      $("refresh-orders-btn").classList.toggle("hidden", !signedIn);
 
-      if (!user) return;
+      if (!user) {
+        $("chat-profile-pill").textContent = "Sign in to order through MCP tools";
+        $("cart-body").replaceChildren(el("p", "text-xs text-slate-500", "Sign in to see your cart."));
+        $("orders-body").replaceChildren(el("p", "text-xs text-slate-500", "No orders yet."));
+        $("clear-cart-btn").classList.add("hidden");
+        return;
+      }
+
       $("profile-email").textContent = user.email;
       $("profile-address").value = user.address || "";
       $("profile-city").value = user.city || "Bengaluru";
       $("profile-diet").value = user.diet || "nonveg";
       $("profile-allergens").value = (user.allergens || []).join(", ");
       $("profile-budget").value = user.budget ?? "";
+
+      const allergensText = (user.allergens && user.allergens.length) ? user.allergens.join(", ") : "none";
+      const budgetText = user.budget ? `₹${user.budget}` : "no cap";
+      $("chat-profile-pill").textContent = `${user.city} • ${user.diet} • allergens: ${allergensText} • budget: ${budgetText}`;
+    }
+
+    function renderCart(cart) {
+      const container = $("cart-body");
+      if (!cart || !cart.items || cart.items.length === 0) {
+        $("clear-cart-btn").classList.add("hidden");
+        container.replaceChildren(el("p", "text-xs text-slate-500", "Your cart is empty. Ask Genie to search restaurants or dishes."));
+        return;
+      }
+
+      $("clear-cart-btn").classList.remove("hidden");
+      const nodes = [];
+
+      const header = el("div", "mb-3 flex items-center justify-between border-b border-slate-100 pb-2");
+      header.appendChild(el("span", "font-medium text-slate-900", cart.restaurant_name || cart.restaurant_id));
+      const badge = el(
+        "span",
+        cart.is_open ? "rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700" : "rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700",
+        cart.is_open ? "Open" : "Closed",
+      );
+      header.appendChild(badge);
+      nodes.push(header);
+
+      const list = el("ul", "space-y-2");
+      for (const item of cart.items) {
+        const li = el("li", "flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-2");
+        const left = el("div", "min-w-0 flex-1");
+        left.appendChild(el("p", "truncate text-xs font-medium text-slate-900", `${item.name}`));
+        left.appendChild(el("p", "text-xs text-slate-500", `₹${item.unit_price} × ${item.quantity} = ₹${item.line_total}`));
+        li.appendChild(left);
+
+        const controls = el("div", "flex items-center gap-1");
+        const decBtn = el("button", "h-6 w-6 rounded border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100", "-");
+        decBtn.type = "button";
+        decBtn.setAttribute("aria-label", `Decrease quantity of ${item.name}`);
+        decBtn.onclick = () => updateCartQty(item.dish_id, item.quantity - 1);
+
+        const incBtn = el("button", "h-6 w-6 rounded border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100", "+");
+        incBtn.type = "button";
+        incBtn.setAttribute("aria-label", `Increase quantity of ${item.name}`);
+        incBtn.onclick = () => updateCartQty(item.dish_id, item.quantity + 1);
+
+        controls.append(decBtn, incBtn);
+        li.appendChild(controls);
+        list.appendChild(li);
+      }
+      nodes.push(list);
+
+      const totals = el("div", "mt-3 space-y-1 border-t border-slate-100 pt-2.5 text-xs");
+      const rowSub = el("div", "flex justify-between text-slate-600");
+      rowSub.append(el("span", "", "Subtotal"), el("span", "", `₹${cart.subtotal}`));
+      const rowDel = el("div", "flex justify-between text-slate-600");
+      rowDel.append(el("span", "", "Delivery fee"), el("span", "", `₹${cart.delivery_fee}`));
+      const rowTot = el("div", "flex justify-between pt-1 text-sm font-semibold text-slate-900");
+      rowTot.append(el("span", "", `Total (ETA ${cart.eta_minutes ?? "--"}m)`), el("span", "", `₹${cart.total}`));
+      totals.append(rowSub, rowDel, rowTot);
+      nodes.push(totals);
+
+      for (const warn of (cart.warnings || [])) {
+        nodes.push(el("p", "mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900", warn));
+      }
+
+      container.replaceChildren(...nodes);
+    }
+
+    async function updateCartQty(dishId, quantity) {
+      try {
+        const cart = await apiJson("/api/cart/items", {
+          method: "POST",
+          body: JSON.stringify({ dish_id: dishId, quantity }),
+        });
+        renderCart(cart);
+      } catch (err) {
+        $("chat-status").textContent = err.message;
+      }
+    }
+
+    async function refreshCart() {
+      if (!state.user) return;
+      try {
+        const cart = await apiJson("/api/cart");
+        renderCart(cart);
+      } catch {
+        // Ignore transient unauthenticated errors
+      }
+    }
+
+    function renderOrderCard(order) {
+      const card = el("div", "rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2");
+      const top = el("div", "flex items-center justify-between gap-2");
+      top.appendChild(el("span", "text-xs font-semibold text-slate-900 truncate", order.restaurant_name));
+      const statusClass = order.status === "CANCELLED"
+        ? "rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-800"
+        : order.status === "DELIVERED"
+          ? "rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800"
+          : "rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-800";
+      top.appendChild(el("span", statusClass, order.status));
+      card.appendChild(top);
+
+      // Lifecycle progress pills
+      if (order.status !== "CANCELLED") {
+        const activeIdx = ORDER_STEPS.indexOf(order.status);
+        const bar = el("div", "grid grid-cols-5 gap-1");
+        ORDER_STEPS.forEach((step, idx) => {
+          const stepBar = el(
+            "div",
+            idx <= activeIdx ? "h-1.5 rounded-full bg-orange-500" : "h-1.5 rounded-full bg-slate-200",
+          );
+          stepBar.setAttribute("aria-hidden", "true");
+          bar.appendChild(stepBar);
+        });
+        card.appendChild(bar);
+      }
+
+      const itemsSummary = (order.items || []).map((i) => `${i.quantity}× ${i.name}`).join(", ");
+      card.appendChild(el("p", "text-xs text-slate-600", itemsSummary));
+
+      const bottom = el("div", "flex items-center justify-between text-xs text-slate-700");
+      const etaLabel = order.status === "DELIVERED"
+        ? `Delivered • ₹${order.total}`
+        : order.status === "CANCELLED"
+          ? `Cancelled • ₹${order.total}`
+          : `${order.minutes_remaining}m left • ₹${order.total}`;
+      bottom.appendChild(el("span", "font-medium", etaLabel));
+
+      if (order.cancellable) {
+        const cancelBtn = el("button", "rounded border border-rose-300 bg-white px-2 py-0.5 text-xs font-medium text-rose-700 hover:bg-rose-50", "Cancel");
+        cancelBtn.type = "button";
+        cancelBtn.onclick = async () => {
+          try {
+            await apiJson(`/api/orders/${encodeURIComponent(order.order_id)}/cancel`, { method: "POST" });
+            await refreshOrders();
+          } catch (err) {
+            $("chat-status").textContent = err.message;
+          }
+        };
+        bottom.appendChild(cancelBtn);
+      }
+      card.appendChild(bottom);
+      return card;
+    }
+
+    async function refreshOrders() {
+      if (!state.user) return;
+      try {
+        const orders = await apiJson("/api/orders");
+        if (!orders.length) {
+          $("orders-body").replaceChildren(el("p", "text-xs text-slate-500", "No orders placed yet."));
+          return;
+        }
+        $("orders-body").replaceChildren(...orders.slice(0, 4).map(renderOrderCard));
+      } catch {
+        // Ignore transient errors
+      }
     }
 
     async function refreshTokens() {
       const tokens = await apiJson("/api/auth/tokens");
       const list = $("token-list");
-      list.textContent = "";
+      const rows = [];
       for (const tok of tokens) {
-        const li = document.createElement("li");
-        li.className = "flex items-center justify-between rounded-md border border-slate-200 px-2.5 py-1.5";
-        const label = document.createElement("span");
-        label.textContent = `${tok.label} (${tok.revoked_at ? "revoked" : "active"})`;
-        label.className = tok.revoked_at ? "text-slate-400 line-through" : "text-slate-700";
+        const li = el("li", "flex items-center justify-between rounded-md border border-slate-200 px-2.5 py-1.5");
+        const label = el(
+          "span",
+          tok.revoked_at ? "text-slate-400 line-through" : "text-slate-700",
+          `${tok.label} (${tok.revoked_at ? "revoked" : "active"})`,
+        );
         li.appendChild(label);
 
         if (!tok.revoked_at) {
-          const btn = document.createElement("button");
+          const btn = el("button", "text-xs font-medium text-rose-600 hover:underline", "Revoke");
           btn.type = "button";
-          btn.textContent = "Revoke";
-          btn.className = "text-xs font-medium text-rose-600 hover:underline";
           btn.onclick = async () => {
             await apiJson(`/api/auth/token/${encodeURIComponent(tok.id)}`, { method: "DELETE" });
             await refreshTokens();
           };
           li.appendChild(btn);
         }
-        list.appendChild(li);
+        rows.push(li);
+      }
+      list.replaceChildren(...rows);
+    }
+
+    function appendChatMessage(role, initialText = "") {
+      const feed = $("chat-feed");
+      const isUser = role === "user";
+      const wrapper = el("div", isUser ? "flex flex-col items-end space-y-1.5" : "flex flex-col items-start space-y-1.5");
+      const traceContainer = el("div", "w-full space-y-1.5 hidden");
+      const bubble = el(
+        "div",
+        isUser
+          ? "max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-orange-600 px-3.5 py-2 text-sm text-white"
+          : "max-w-[92%] whitespace-pre-wrap rounded-2xl rounded-bl-sm border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900",
+        initialText,
+      );
+      const meta = el("p", "text-[11px] text-slate-400 hidden");
+
+      if (!isUser) {
+        wrapper.appendChild(traceContainer);
+      }
+      wrapper.appendChild(bubble);
+      wrapper.appendChild(meta);
+      feed.appendChild(wrapper);
+      feed.scrollTop = feed.scrollHeight;
+
+      return { wrapper, traceContainer, bubble, meta, tracesById: new Map() };
+    }
+
+    function addOrUpdateToolTrace(turnUi, eventName, data) {
+      const container = turnUi.traceContainer;
+      container.classList.remove("hidden");
+
+      if (eventName === "tool_call") {
+        const details = el("details", "rounded-lg border border-slate-200 bg-white text-xs");
+        const summary = el(
+          "summary",
+          "cursor-pointer select-none px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50",
+          `MCP: ${data.name} (running...)`,
+        );
+        const body = el("div", "space-y-1.5 border-t border-slate-100 px-3 py-2");
+        const argsPre = el("pre", "overflow-x-auto rounded bg-slate-50 p-2 font-mono text-[11px] text-slate-700");
+        argsPre.appendChild(el("code", "", `args: ${JSON.stringify(data.arguments, null, 2)}`));
+        const resPre = el("pre", "overflow-x-auto rounded bg-slate-50 p-2 font-mono text-[11px] text-slate-700 hidden");
+        const resCode = el("code", "", "");
+        resPre.appendChild(resCode);
+        body.append(argsPre, resPre);
+        details.append(summary, body);
+        container.appendChild(details);
+        turnUi.tracesById.set(data.id, { details, summary, resPre, resCode, name: data.name });
+      } else if (eventName === "tool_result") {
+        const entry = turnUi.tracesById.get(data.id);
+        if (!entry) return;
+        const badge = data.is_error ? "ERROR" : `${data.latency_ms}ms`;
+        entry.summary.textContent = `MCP: ${data.name} (${badge})`;
+        entry.summary.className = data.is_error
+          ? "cursor-pointer select-none px-3 py-1.5 font-medium text-rose-700 hover:bg-rose-50"
+          : "cursor-pointer select-none px-3 py-1.5 font-medium text-emerald-700 hover:bg-slate-50";
+        entry.resCode.textContent = data.summary || "";
+        entry.resPre.classList.remove("hidden");
+      }
+      $("chat-feed").scrollTop = $("chat-feed").scrollHeight;
+    }
+
+    async function loadChatHistory() {
+      const feed = $("chat-feed");
+      feed.replaceChildren();
+      if (!state.sessionId) {
+        appendChatMessage("assistant", "Hi! Tell me what you're craving, or tap a quick suggestion below.");
+        return;
+      }
+      try {
+        const data = await apiJson(`/api/chat/session/${encodeURIComponent(state.sessionId)}`);
+        if (!data.messages || !data.messages.length) {
+          appendChatMessage("assistant", "Hi! Tell me what you're craving, or tap a quick suggestion below.");
+          return;
+        }
+        for (const msg of data.messages) {
+          appendChatMessage(msg.role, msg.content);
+        }
+      } catch {
+        state.sessionId = null;
+        sessionStorage.removeItem("twiggy_chat_session_id");
+        appendChatMessage("assistant", "Hi! Tell me what you're craving, or tap a quick suggestion below.");
+      }
+    }
+
+    function parseSseBuffer(buffer, onEvent) {
+      // Split complete SSE blocks separated by blank lines (\n\n or \r\n\r\n).
+      const normalized = buffer.replace(/\r\n/g, "\n");
+      const blocks = normalized.split("\n\n");
+      const remainder = blocks.pop() || "";
+
+      for (const block of blocks) {
+        if (!block.trim()) continue;
+        let eventName = "message";
+        const dataLines = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        if (dataLines.length) {
+          try {
+            onEvent(eventName, JSON.parse(dataLines.join("\n")));
+          } catch {
+            // Ignore malformed frame
+          }
+        }
+      }
+      return remainder;
+    }
+
+    async function sendChatMessage(rawText) {
+      const text = rawText.trim();
+      if (!text || !state.user || state.streaming) return;
+
+      state.streaming = true;
+      $("send-btn").disabled = true;
+      $("chat-input").value = "";
+      $("chat-status").textContent = "Genie is thinking via /mcp...";
+
+      appendChatMessage("user", text);
+      const assistantUi = appendChatMessage("assistant", "");
+      assistantUi.bubble.textContent = "...";
+
+      state.abortController = new AbortController();
+      let receivedFirstToken = false;
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          signal: state.abortController.signal,
+          body: JSON.stringify({ message: text, session_id: state.sessionId }),
+        });
+
+        if (!res.ok || !res.body) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData?.error?.message || `HTTP ${res.status}`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let sseBuffer = "";
+
+        const handleSseEvent = (eventName, payload) => {
+          if (eventName === "session" && payload.session_id) {
+            state.sessionId = payload.session_id;
+            sessionStorage.setItem("twiggy_chat_session_id", state.sessionId);
+          } else if (eventName === "tool_call" || eventName === "tool_result") {
+            addOrUpdateToolTrace(assistantUi, eventName, payload);
+          } else if (eventName === "token") {
+            if (!receivedFirstToken) {
+              assistantUi.bubble.textContent = "";
+              receivedFirstToken = true;
+            }
+            assistantUi.bubble.textContent += payload.text || "";
+            $("chat-feed").scrollTop = $("chat-feed").scrollHeight;
+          } else if (eventName === "cart") {
+            renderCart(payload);
+          } else if (eventName === "order") {
+            refreshOrders();
+          } else if (eventName === "done") {
+            if (!receivedFirstToken || !assistantUi.bubble.textContent.trim()) {
+              assistantUi.bubble.textContent = payload.reply || "Done.";
+            }
+            if (payload.cart) renderCart(payload.cart);
+            if (payload.order) refreshOrders();
+            const usage = payload.usage || {};
+            assistantUi.meta.textContent = `${usage.model || "groq"} • ${payload.tool_calls || 0} MCP calls • ${usage.total_tokens || 0} tokens`;
+            assistantUi.meta.classList.remove("hidden");
+            $("chat-status").textContent = "";
+          } else if (eventName === "error") {
+            assistantUi.bubble.textContent = `Error (${payload.code || "ERROR"}): ${payload.message}`;
+            assistantUi.bubble.className = "max-w-[92%] whitespace-pre-wrap rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-800";
+            $("chat-status").textContent = payload.message || "Chat error";
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+          sseBuffer = parseSseBuffer(sseBuffer, handleSseEvent);
+        }
+        sseBuffer += decoder.decode();
+        if (sseBuffer.trim()) {
+          parseSseBuffer(sseBuffer + "\n\n", handleSseEvent);
+        }
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          assistantUi.bubble.textContent = `Request failed: ${err.message}`;
+          $("chat-status").textContent = err.message;
+        }
+      } finally {
+        state.streaming = false;
+        state.abortController = null;
+        $("send-btn").disabled = false;
+        $("chat-input").focus();
       }
     }
 
@@ -302,7 +752,7 @@
       try {
         const user = await apiJson("/api/me");
         renderProfile(user);
-        await refreshTokens();
+        await Promise.all([refreshTokens(), refreshCart(), refreshOrders(), loadChatHistory()]);
       } catch {
         renderProfile(null);
       }
@@ -322,8 +772,10 @@
             password: $("login-password").value,
           }),
         });
+        state.sessionId = null;
+        sessionStorage.removeItem("twiggy_chat_session_id");
         renderProfile(user);
-        await refreshTokens();
+        await Promise.all([refreshTokens(), refreshCart(), refreshOrders(), loadChatHistory()]);
       } catch (err) {
         $("auth-message").textContent = err.message;
       }
@@ -345,16 +797,21 @@
             budget: budgetRaw ? Number(budgetRaw) : null,
           }),
         });
+        state.sessionId = null;
+        sessionStorage.removeItem("twiggy_chat_session_id");
         renderProfile(user);
-        await refreshTokens();
+        await Promise.all([refreshTokens(), refreshCart(), refreshOrders(), loadChatHistory()]);
       } catch (err) {
         $("auth-message").textContent = err.message;
       }
     };
 
     $("logout-btn").onclick = async () => {
+      if (state.abortController) state.abortController.abort();
       await apiJson("/api/auth/logout", { method: "POST" });
       $("new-token-box").classList.add("hidden");
+      state.sessionId = null;
+      sessionStorage.removeItem("twiggy_chat_session_id");
       renderProfile(null);
     };
 
@@ -374,6 +831,7 @@
           }),
         });
         renderProfile(user);
+        await refreshCart();
         $("profile-message").textContent = "Profile saved.";
       } catch (err) {
         $("profile-message").textContent = err.message;
@@ -389,6 +847,40 @@
       $("new-token-box").classList.remove("hidden");
       await refreshTokens();
     };
+
+    $("clear-cart-btn").onclick = async () => {
+      const cart = await apiJson("/api/cart", { method: "DELETE" });
+      renderCart(cart);
+    };
+
+    $("refresh-orders-btn").onclick = () => refreshOrders();
+
+    $("new-chat-btn").onclick = () => {
+      if (state.abortController) state.abortController.abort();
+      state.sessionId = null;
+      sessionStorage.removeItem("twiggy_chat_session_id");
+      loadChatHistory();
+    };
+
+    // IME-safe Enter-to-submit inside chat textarea (Shift+Enter inserts newline).
+    $("chat-input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        if (event.isComposing || event.keyCode === 229) return;
+        $("chat-form").requestSubmit();
+      }
+    });
+
+    $("chat-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      sendChatMessage($("chat-input").value);
+    });
+
+    document.querySelectorAll(".quick-prompt").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sendChatMessage(btn.dataset.prompt || "");
+      });
+    });
 
     $("mcp-endpoint-url").textContent = `${window.location.origin}/mcp`;
     checkHealth();

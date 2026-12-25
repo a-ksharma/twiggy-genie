@@ -28,8 +28,14 @@ class Settings(BaseSettings):
 
     # LLM settings (Day 4, Groq free tier only)
     groq_api_key: str = ""
+    llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_model: str = "openai/gpt-oss-120b"
     llm_fallback_model: str = "openai/gpt-oss-20b"
+    llm_temperature: float = 0.1
+    llm_max_steps: int = 8
+    llm_max_history_messages: int = 12
+    llm_max_retries: int = 3
+    llm_timeout_seconds: float = 30.0
 
     # MCP URL used by Genie client in Day 4
     mcp_url: str = "http://localhost:8000/mcp"

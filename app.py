@@ -11,20 +11,27 @@ How this works / why:
 """
 
 from collections import defaultdict, deque
+import json
 from pathlib import Path
 import time
+from typing import Any
 
 from fastapi import Depends, FastAPI, Query, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+import httpx2
 from sqlalchemy.orm import Session
 
+from twiggy.agent.loop import run_genie_turn
 from twiggy.config import get_settings
 import twiggy.db as db_mod
-from twiggy.errors import UNAUTHORIZED, TwiggyError
+from twiggy.errors import UNAUTHORIZED, VALIDATION_ERROR, TwiggyError
 from twiggy.mcp_server import create_mcp_http_app
 from twiggy.models import User
 from twiggy.schemas import (
     CartView,
+    ChatHistoryMessage,
+    ChatRequest,
+    ChatSessionResponse,
     CreatedTokenResponse,
     CreateTokenRequest,
     EvalTokenRequest,
@@ -58,6 +65,11 @@ from twiggy.services.auth import (
 )
 from twiggy.services.cart import clear_cart, set_cart_item, view_cart
 from twiggy.services.catalog import get_menu, search_restaurants
+from twiggy.services.chat import (
+    append_chat_turn,
+    get_chat_session,
+    get_or_create_chat_session,
+)
 from twiggy.services.orders import (
     cancel_order,
     list_orders,
@@ -67,6 +79,7 @@ from twiggy.services.orders import (
 )
 
 PUBLIC_INDEX = Path(__file__).resolve().parent / "public" / "index.html"
+MCP_SESSION_COOKIE_NAME = "twiggy_mcp_token"
 _EVAL_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 
 mcp_app = create_mcp_http_app()
@@ -244,8 +257,9 @@ def auth_login(
 
 @app.post("/api/auth/logout")
 def auth_logout(response: Response) -> dict[str, bool]:
-    """Clear the browser session cookie."""
+    """Clear browser session and web Genie MCP cookies."""
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(key=MCP_SESSION_COOKIE_NAME, path="/")
     return {"ok": True}
 
 
@@ -470,6 +484,176 @@ def rest_cancel_order(
     order = cancel_order(db, user, order_id)
     db.commit()
     return order
+
+
+def _format_sse(event: str, data: dict[str, Any]) -> str:
+    """Encode an SSE frame cleanly with UTF-8 JSON."""
+    payload = json.dumps(data, ensure_ascii=False, default=str)
+    return f"event: {event}\ndata: {payload}\n\n"
+
+
+def _build_asgi_httpx_factory() -> Any:
+    """Create an httpx2 AsyncClient factory bound to our in-process ASGI app."""
+
+    def factory(**kwargs: Any) -> httpx2.AsyncClient:
+        kwargs.setdefault("timeout", httpx2.Timeout(30.0, read=None))
+        return httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            base_url="http://testserver",
+            **kwargs,
+        )
+
+    return factory
+
+
+def _resolve_chat_mcp_target(request: Request) -> tuple[str, Any | None]:
+    """Select the MCP URL and optional httpx transport factory for Genie."""
+    custom_factory = getattr(app.state, "mcp_httpx_client_factory", None)
+    if custom_factory is not None:
+        return get_settings().mcp_url, custom_factory
+    if request.url.hostname == "testserver":
+        return "http://testserver/mcp", _build_asgi_httpx_factory()
+    return get_settings().mcp_url, None
+
+
+def _resolve_chat_context(
+    request: Request,
+    payload: ChatRequest,
+) -> tuple[dict[str, Any], str, str | None, str, list[dict[str, str]]]:
+    """Authenticate caller, mint/reuse web MCP bearer token, and load chat history."""
+    auth_header = request.headers.get("authorization", "")
+    session_cookie = request.cookies.get(SESSION_COOKIE_NAME)
+    mcp_cookie = request.cookies.get(MCP_SESSION_COOKIE_NAME)
+
+    with db_mod.session_scope() as db:
+        user: User | None = None
+        raw_bearer: str | None = None
+        cookie_to_set: str | None = None
+
+        if auth_header.lower().startswith("bearer "):
+            candidate = auth_header[7:].strip()
+            user = authenticate_bearer_token(db, candidate)
+            if user is None:
+                raise TwiggyError(UNAUTHORIZED, "Invalid or revoked bearer token.", 401)
+            raw_bearer = candidate
+        else:
+            uid = verify_session_token(session_cookie)
+            if uid is not None:
+                user = get_user_by_id(db, uid)
+
+        if user is None:
+            raise TwiggyError(UNAUTHORIZED, "Authentication required.", 401)
+
+        if raw_bearer is None:
+            if mcp_cookie:
+                cookie_user = authenticate_bearer_token(db, mcp_cookie)
+                if cookie_user is not None and cookie_user.id == user.id:
+                    raw_bearer = mcp_cookie
+            if raw_bearer is None:
+                raw_bearer, _ = issue_api_token(db, user.id, label="web-genie")
+                cookie_to_set = raw_bearer
+
+        chat_session = get_or_create_chat_session(db, user.id, payload.session_id)
+        if payload.history is not None:
+            history = [
+                {"role": msg.role, "content": msg.content}
+                for msg in payload.history
+            ]
+        else:
+            history = list(chat_session.messages or [])
+
+        user_snapshot = {
+            "id": user.id,
+            "city": user.city,
+            "diet": user.diet,
+            "allergens": list(user.allergens or []),
+            "budget": user.budget,
+            "address": user.address,
+        }
+        return user_snapshot, raw_bearer, cookie_to_set, chat_session.id, history
+
+
+@app.get("/api/chat/session/{session_id}", response_model=ChatSessionResponse)
+def get_chat_history(
+    session_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(db_mod.get_db),
+) -> ChatSessionResponse:
+    """Return saved multi-turn chat history owned by the authenticated user."""
+    row = get_chat_session(db, user.id, session_id)
+    msgs = [
+        ChatHistoryMessage(role=entry["role"], content=entry["content"])
+        for entry in (row.messages or [])
+        if entry.get("role") in ("user", "assistant") and entry.get("content")
+    ]
+    return ChatSessionResponse(
+        session_id=row.id,
+        messages=msgs,
+        updated_at=row.updated_at,
+    )
+
+
+@app.post("/api/chat")
+async def chat_with_genie(
+    payload: ChatRequest,
+    request: Request,
+) -> StreamingResponse:
+    """Stream Genie's MCP-backed tool calls and final reply over Server-Sent Events."""
+    clean_message = payload.message.strip()
+    if not clean_message:
+        raise TwiggyError(VALIDATION_ERROR, "Message cannot be empty.", status_code=400)
+
+    user_snapshot, bearer_token, cookie_to_set, session_id, history = (
+        _resolve_chat_context(request, payload)
+    )
+    mcp_url, httpx_factory = _resolve_chat_mcp_target(request)
+    llm_client = getattr(app.state, "llm_client", None)
+
+    async def event_stream():
+        yield _format_sse("session", {"session_id": session_id})
+        async for event in run_genie_turn(
+            user=user_snapshot,
+            bearer_token=bearer_token,
+            message=clean_message,
+            history=history,
+            session_id=session_id,
+            llm_client=llm_client,
+            mcp_url=mcp_url,
+            httpx_client_factory=httpx_factory,
+        ):
+            if event["event"] == "done":
+                reply = str(event["data"].get("reply") or "")
+                with db_mod.session_scope() as save_db:
+                    append_chat_turn(
+                        save_db,
+                        session_id=session_id,
+                        user_id=user_snapshot["id"],
+                        user_message=clean_message,
+                        assistant_message=reply,
+                    )
+            yield _format_sse(event["event"], event["data"])
+
+    response = StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+    if cookie_to_set is not None:
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        response.set_cookie(
+            key=MCP_SESSION_COOKIE_NAME,
+            value=cookie_to_set,
+            httponly=True,
+            samesite="lax",
+            secure=(proto == "https"),
+            max_age=60 * 60 * 24 * 7,
+            path="/",
+        )
+    return response
 
 
 # Mount FastMCP at root after all REST routes so /mcp handles Streamable HTTP directly.

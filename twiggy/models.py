@@ -211,3 +211,21 @@ class Order(Base):
         DateTime(timezone=True), nullable=True
     )
     eta_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class ChatSession(Base):
+    """Per-user multi-turn Genie conversation history stored in Postgres."""
+
+    __tablename__ = "chat_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    messages: Mapped[list[dict]] = mapped_column(JsonDictType, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )

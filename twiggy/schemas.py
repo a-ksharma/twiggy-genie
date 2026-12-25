@@ -8,6 +8,7 @@ How this works / why:
 """
 
 from datetime import datetime
+from typing import Literal
 from pydantic import BaseModel, Field
 
 
@@ -318,3 +319,26 @@ class OrderView(BaseModel):
     minutes_remaining: int
     placed_at: datetime
     cancelled_at: datetime | None = None
+
+
+class ChatHistoryMessage(BaseModel):
+    """Single user or assistant turn stored in a chat session."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class ChatRequest(BaseModel):
+    """Body for POST /api/chat (SSE streaming Genie turn)."""
+
+    message: str = Field(min_length=1, max_length=2000)
+    session_id: str | None = None
+    history: list[ChatHistoryMessage] | None = None
+
+
+class ChatSessionResponse(BaseModel):
+    """Saved multi-turn Genie conversation returned by GET /api/chat/session/{id}."""
+
+    session_id: str
+    messages: list[ChatHistoryMessage]
+    updated_at: datetime
