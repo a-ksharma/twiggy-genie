@@ -73,6 +73,55 @@ def _parse_tool_args(raw_arguments: str) -> tuple[dict[str, Any] | None, str | N
     return parsed, None
 
 
+async def _llm_friendly_recovery(
+    llm: Any,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None,
+    usage: TokenUsage,
+    reason: str,
+) -> AsyncIterator[dict[str, Any]]:
+    """Ask the LLM (without tools) to explain a recoverable issue in simple words."""
+    recovery_messages = [
+        *messages,
+        {
+            "role": "system",
+            "content": (
+                f"Internal note: {reason}. Respond to the user in 1-2 friendly, simple "
+                "sentences (e.g., ask them to rephrase or clarify what dish/cuisine they want). "
+                "Never mention errors, schemas, JSON, HTTP codes, or internal tools."
+            ),
+        },
+    ]
+    collected: list[str] = []
+    try:
+        async for chunk in llm.stream_turn(recovery_messages, tools, tool_choice="none"):
+            if chunk["type"] == "token":
+                collected.append(chunk["text"])
+                yield {"event": "token", "data": {"text": chunk["text"]}}
+            elif chunk["type"] == "response":
+                round_usage = chunk.get("usage") or {}
+                usage.add(
+                    round_usage.get("prompt_tokens", 0),
+                    round_usage.get("completion_tokens", 0),
+                    round_usage.get("total_tokens", 0),
+                    chunk.get("model", usage.model),
+                    bool(chunk.get("fallback_used", False)),
+                )
+                if not collected and chunk.get("content"):
+                    collected.append(chunk["content"])
+                    yield {"event": "token", "data": {"text": chunk["content"]}}
+    except Exception:
+        pass
+
+    if not "".join(collected).strip():
+        fallback = (
+            "I couldn't complete that lookup right now—could you tell me the cuisine or dish you're looking for?"
+        )
+        yield {"event": "token", "data": {"text": fallback}}
+        collected.append(fallback)
+    yield {"event": "recovery_done", "data": {"reply": "".join(collected).strip()}}
+
+
 async def run_genie_turn(
     *,
     user: Any,
@@ -102,6 +151,7 @@ async def run_genie_turn(
     latest_cart: dict[str, Any] | None = None
     latest_order: dict[str, Any] | None = None
     reply_chunks: list[str] = []
+    tools: list[dict[str, Any]] | None = None
 
     try:
         async with TwiggyMCPClient(
@@ -120,13 +170,42 @@ async def run_genie_turn(
                 if is_final_step:
                     stream_kwargs["tool_choice"] = "none"
 
-                async for chunk in llm.stream_turn(messages, tools, **stream_kwargs):
-                    if chunk["type"] == "token":
-                        text = chunk["text"]
-                        reply_chunks.append(text)
-                        yield {"event": "token", "data": {"text": text}}
-                    elif chunk["type"] == "response":
-                        round_response = chunk
+                try:
+                    async for chunk in llm.stream_turn(messages, tools, **stream_kwargs):
+                        if chunk["type"] == "token":
+                            text = chunk["text"]
+                            reply_chunks.append(text)
+                            yield {"event": "token", "data": {"text": text}}
+                        elif chunk["type"] == "response":
+                            round_response = chunk
+                except TwiggyError as exc:
+                    if exc.code == "TOOL_SCHEMA_400":
+                        recovered_reply = ""
+                        async for rec in _llm_friendly_recovery(
+                            llm,
+                            messages,
+                            tools,
+                            usage,
+                            "A tool argument formatting step failed",
+                        ):
+                            if rec["event"] == "recovery_done":
+                                recovered_reply = rec["data"]["reply"]
+                            else:
+                                yield rec
+                        final_reply = ("".join(reply_chunks) + recovered_reply).strip()
+                        yield {
+                            "event": "done",
+                            "data": {
+                                "session_id": session_id,
+                                "reply": final_reply,
+                                "tool_calls": tool_call_count,
+                                "usage": usage.to_dict(),
+                                "cart": latest_cart,
+                                "order": latest_order,
+                            },
+                        }
+                        return
+                    raise
 
                 if round_response is None:
                     break
@@ -259,7 +338,34 @@ async def run_genie_turn(
                 },
             }
 
-    except TwiggyError as exc:
-        yield {"event": "error", "data": {"code": exc.code, "message": exc.message}}
     except Exception as exc:
-        yield {"event": "error", "data": {"code": "AGENT_ERROR", "message": str(exc)}}
+        # Let the LLM phrase any unexpected issue in simple words; never expose raw error text to the user.
+        recovered_reply = ""
+        if not isinstance(exc, TwiggyError) or exc.code != "LLM_UNAVAILABLE":
+            async for rec in _llm_friendly_recovery(
+                llm,
+                messages,
+                tools,
+                usage,
+                "An action could not be completed",
+            ):
+                if rec["event"] == "recovery_done":
+                    recovered_reply = rec["data"]["reply"]
+                else:
+                    yield rec
+        if not recovered_reply:
+            recovered_reply = (
+                "I'm having a quick hiccup checking that right now. Please try again in a moment."
+            )
+            yield {"event": "token", "data": {"text": recovered_reply}}
+        yield {
+            "event": "done",
+            "data": {
+                "session_id": session_id,
+                "reply": ("".join(reply_chunks) + recovered_reply).strip(),
+                "tool_calls": tool_call_count,
+                "usage": usage.to_dict(),
+                "cart": latest_cart,
+                "order": latest_order,
+            },
+        }

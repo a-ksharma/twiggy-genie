@@ -155,6 +155,7 @@ class GroqLLMClient:
             candidate_models.append(self.fallback_model)
 
         last_exc: Exception | None = None
+        last_was_tool_schema_400 = False
         for model_idx, model_name in enumerate(candidate_models):
             is_fallback = model_idx > 0
             has_more_models = model_idx + 1 < len(candidate_models)
@@ -174,6 +175,7 @@ class GroqLLMClient:
                     return
                 except RateLimitError as exc:
                     last_exc = exc
+                    last_was_tool_schema_400 = False
                     if emitted_any:
                         raise
                     wait_sec = _compute_backoff_seconds(attempt, exc)
@@ -186,6 +188,7 @@ class GroqLLMClient:
                     break
                 except (APIConnectionError, APITimeoutError) as exc:
                     last_exc = exc
+                    last_was_tool_schema_400 = False
                     if emitted_any:
                         raise
                     if attempt + 1 < self.max_retries:
@@ -202,6 +205,7 @@ class GroqLLMClient:
                         or "tool call validation failed" in err_text
                         or "did not match schema" in err_text
                     )
+                    last_was_tool_schema_400 = is_tool_schema_400
                     if is_tool_schema_400:
                         if attempt + 1 < min(2, self.max_retries):
                             await asyncio.sleep(0.2)
@@ -213,6 +217,13 @@ class GroqLLMClient:
                             continue
                         break
                     raise
+
+        if last_was_tool_schema_400:
+            raise TwiggyError(
+                "TOOL_SCHEMA_400",
+                f"Tool call schema validation failed after retries/fallback: {last_exc}",
+                status_code=503,
+            )
 
         raise TwiggyError(
             "LLM_UNAVAILABLE",

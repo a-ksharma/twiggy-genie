@@ -42,12 +42,15 @@ class MCPToolCallResult:
 
 
 def _simplify_schema_node(node: Any) -> Any:
-    """Collapse nullable anyOf unions (`[T, null]`) and drop null defaults to save LLM tokens."""
+    """Collapse nullable anyOf unions (`[T, null]`) to compact `[T, "null"]` types."""
     if not isinstance(node, dict):
         return node
     out: dict[str, Any] = {}
     any_of = node.get("anyOf")
     if isinstance(any_of, list):
+        has_null = any(
+            isinstance(item, dict) and item.get("type") == "null" for item in any_of
+        )
         non_null = [
             item
             for item in any_of
@@ -56,7 +59,10 @@ def _simplify_schema_node(node: Any) -> Any:
         if len(non_null) == 1 and isinstance(non_null[0], dict):
             merged = dict(node)
             merged.pop("anyOf", None)
-            merged.update(non_null[0])
+            inner = _simplify_schema_node(dict(non_null[0]))
+            if has_null and isinstance(inner.get("type"), str):
+                inner["type"] = [inner["type"], "null"]
+            merged.update(inner)
             return _simplify_schema_node(merged)
 
     for key, val in node.items():

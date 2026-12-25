@@ -546,6 +546,32 @@
       list.replaceChildren(...rows);
     }
 
+    function renderFormattedText(container, text) {
+      // Safely render **bold** and `code` spans using DOM nodes only (never innerHTML).
+      const value = String(text || "");
+      const nodes = [];
+      const tokenRe = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
+      let lastIndex = 0;
+      let match;
+
+      while ((match = tokenRe.exec(value)) !== null) {
+        if (match.index > lastIndex) {
+          nodes.push(document.createTextNode(value.slice(lastIndex, match.index)));
+        }
+        const raw = match[0];
+        if (raw.startsWith("**") && raw.endsWith("**")) {
+          nodes.push(el("strong", "font-semibold", raw.slice(2, -2)));
+        } else {
+          nodes.push(el("code", "rounded bg-slate-200/70 px-1 font-mono text-xs", raw.slice(1, -1)));
+        }
+        lastIndex = tokenRe.lastIndex;
+      }
+      if (lastIndex < value.length) {
+        nodes.push(document.createTextNode(value.slice(lastIndex)));
+      }
+      container.replaceChildren(...nodes);
+    }
+
     function appendChatMessage(role, initialText = "") {
       const feed = $("chat-feed");
       const isUser = role === "user";
@@ -556,19 +582,21 @@
         isUser
           ? "max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-orange-600 px-3.5 py-2 text-sm text-white"
           : "max-w-[92%] whitespace-pre-wrap rounded-2xl rounded-bl-sm border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900",
-        initialText,
       );
-      const meta = el("p", "text-[11px] text-slate-400 hidden");
+      if (isUser) {
+        bubble.textContent = initialText;
+      } else {
+        renderFormattedText(bubble, initialText);
+      }
 
       if (!isUser) {
         wrapper.appendChild(traceContainer);
       }
       wrapper.appendChild(bubble);
-      wrapper.appendChild(meta);
       feed.appendChild(wrapper);
       feed.scrollTop = feed.scrollHeight;
 
-      return { wrapper, traceContainer, bubble, meta, tracesById: new Map() };
+      return { wrapper, traceContainer, bubble, rawText: initialText, tracesById: new Map() };
     }
 
     function addOrUpdateToolTrace(turnUi, eventName, data) {
@@ -595,10 +623,10 @@
       } else if (eventName === "tool_result") {
         const entry = turnUi.tracesById.get(data.id);
         if (!entry) return;
-        const badge = data.is_error ? "ERROR" : `${data.latency_ms}ms`;
+        const badge = data.is_error ? "blocked" : `${data.latency_ms}ms`;
         entry.summary.textContent = `MCP: ${data.name} (${badge})`;
         entry.summary.className = data.is_error
-          ? "cursor-pointer select-none px-3 py-1.5 font-medium text-rose-700 hover:bg-rose-50"
+          ? "cursor-pointer select-none px-3 py-1.5 font-medium text-amber-700 hover:bg-amber-50"
           : "cursor-pointer select-none px-3 py-1.5 font-medium text-emerald-700 hover:bg-slate-50";
         entry.resCode.textContent = data.summary || "";
         entry.resPre.classList.remove("hidden");
@@ -699,29 +727,30 @@
             addOrUpdateToolTrace(assistantUi, eventName, payload);
           } else if (eventName === "token") {
             if (!receivedFirstToken) {
-              assistantUi.bubble.textContent = "";
+              assistantUi.rawText = "";
               receivedFirstToken = true;
             }
-            assistantUi.bubble.textContent += payload.text || "";
+            assistantUi.rawText += payload.text || "";
+            renderFormattedText(assistantUi.bubble, assistantUi.rawText);
             $("chat-feed").scrollTop = $("chat-feed").scrollHeight;
           } else if (eventName === "cart") {
             renderCart(payload);
           } else if (eventName === "order") {
             refreshOrders();
           } else if (eventName === "done") {
-            if (!receivedFirstToken || !assistantUi.bubble.textContent.trim()) {
-              assistantUi.bubble.textContent = payload.reply || "Done.";
-            }
+            const finalText = (receivedFirstToken && assistantUi.rawText.trim())
+              ? assistantUi.rawText
+              : (payload.reply || "Done.");
+            renderFormattedText(assistantUi.bubble, finalText);
             if (payload.cart) renderCart(payload.cart);
             if (payload.order) refreshOrders();
-            const usage = payload.usage || {};
-            assistantUi.meta.textContent = `${usage.model || "groq"} • ${payload.tool_calls || 0} MCP calls • ${usage.total_tokens || 0} tokens`;
-            assistantUi.meta.classList.remove("hidden");
             $("chat-status").textContent = "";
           } else if (eventName === "error") {
-            assistantUi.bubble.textContent = `Error (${payload.code || "ERROR"}): ${payload.message}`;
-            assistantUi.bubble.className = "max-w-[92%] whitespace-pre-wrap rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-800";
-            $("chat-status").textContent = payload.message || "Chat error";
+            renderFormattedText(
+              assistantUi.bubble,
+              "I couldn't complete that right now—please try rephrasing or sending your message again.",
+            );
+            $("chat-status").textContent = "";
           }
         };
 
@@ -737,8 +766,11 @@
         }
       } catch (err) {
         if (err.name !== "AbortError") {
-          assistantUi.bubble.textContent = `Request failed: ${err.message}`;
-          $("chat-status").textContent = err.message;
+          renderFormattedText(
+            assistantUi.bubble,
+            "I had trouble reaching the kitchen assistant just now—please try again in a moment.",
+          );
+          $("chat-status").textContent = "";
         }
       } finally {
         state.streaming = false;

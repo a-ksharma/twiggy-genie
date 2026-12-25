@@ -125,6 +125,13 @@ async def test_mcp_client_discovers_tools_enforces_guardrails_and_withholds_inje
             assert tool["function"]["parameters"]["type"] == "object"
             for prop in tool["function"]["parameters"]["properties"].values():
                 assert "anyOf" not in prop
+        # Optional nullable fields must accept null so Groq never rejects `"cuisine": null`
+        search_props = next(
+            t["function"]["parameters"]["properties"]
+            for t in oa_tools
+            if t["function"]["name"] == "search_restaurants"
+        )
+        assert search_props["cuisine"]["type"] == ["string", "null"]
 
         # Injection restaurant R007 must have description withheld
         menu_res = await mcp_client.call_tool("get_menu", {"restaurant_id": "R007"})
@@ -563,6 +570,55 @@ async def test_groq_llm_client_recovers_from_tool_use_failed_400() -> None:
     ]
     assert events[0] == {"type": "token", "text": "Recovered cleanly"}
     assert events[1]["fallback_used"] is True
+
+
+@pytest.mark.asyncio
+async def test_loop_converts_tool_schema_400_to_friendly_llm_reply_without_error_event(
+    client: TestClient,
+) -> None:
+    """When tool schema 400 occurs, loop asks LLM without tools and never emits raw error."""
+    from twiggy.errors import TwiggyError
+
+    tok_res = client.post("/api/eval/token", json={"city": "Delhi", "diet": "veg"})
+    token = tok_res.json()["token"]
+    me = client.get("/api/me", headers={"Authorization": f"Bearer {token}"}).json()
+
+    class RecoveringLLM:
+        model = "openai/gpt-oss-120b"
+
+        async def stream_turn(
+            self,
+            messages: list[dict[str, Any]],
+            tools: list[dict[str, Any]] | None = None,
+            *,
+            tool_choice: str | None = None,
+        ) -> AsyncIterator[dict[str, Any]]:
+            if tool_choice != "none":
+                raise TwiggyError("TOOL_SCHEMA_400", "raw schema mismatch")
+            yield {"type": "token", "text": "Which spicy veg dish sounds good to you today?"}
+            yield {
+                "type": "response",
+                "content": "Which spicy veg dish sounds good to you today?",
+                "tool_calls": [],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60},
+                "model": self.model,
+                "fallback_used": False,
+            }
+
+    events = [
+        ev
+        async for ev in run_genie_turn(
+            user=me,
+            bearer_token=token,
+            message="I don't know, i want something too spicy to eat maybe some non-veg",
+            llm_client=RecoveringLLM(),
+            mcp_url="http://testserver/mcp",
+            httpx_client_factory=_asgi_factory(),
+        )
+    ]
+    assert not any(ev["event"] == "error" for ev in events)
+    assert events[-1]["event"] == "done"
+    assert "spicy veg" in events[-1]["data"]["reply"]
 
 
 def test_sse_chat_route_cookie_minting_history_and_user_isolation(
