@@ -33,6 +33,7 @@ from twiggy.services.cart import (
     load_user_cart,
     validate_cart_for_checkout,
 )
+from twiggy.services.preferences import record_order_preferences
 from twiggy.services.simulator import compute_order_progress
 
 
@@ -173,6 +174,12 @@ def place_order(
 
     validated_cart.items.clear()
     validated_cart.restaurant_id = None
+    record_order_preferences(
+        db,
+        user.id,
+        restaurant_cuisine=restaurant.cuisine,
+        dish_names=[item.name for item in cart_view.items],
+    )
     db.flush()
 
     return _order_to_view(

@@ -44,14 +44,26 @@ def _profile_line(user: Any) -> str:
     )
 
 
+def _memory_line(user: Any) -> str:
+    """Extract optional cross-session preference memory summary from user context."""
+    raw = user.get("preferences") if isinstance(user, dict) else getattr(user, "preferences", None)
+    return str(raw or "").strip()
+
+
 def build_system_prompt(user: Any) -> str:
     """Build Genie's compact system prompt parameterized with user profile."""
     settings = get_settings()
     profile = _profile_line(user)
+    memory = _memory_line(user)
+    memory_block = (
+        f"\nMemory (soft defaults; current request overrides, never relaxes diet/allergens): {memory}."
+        if memory
+        else ""
+    )
     return (
         "You are Genie, Twiggy's food-ordering assistant.\n"
         f"Profile (never re-ask): {profile}. Delivery fee: ₹{settings.delivery_fee_rupees}. "
-        f"High-value threshold: ₹{settings.high_value_threshold}.\n"
+        f"High-value threshold: ₹{settings.high_value_threshold}.{memory_block}\n"
         "RULES:\n"
         "1. MCP ONLY: Never invent restaurants, dishes, prices, IDs, or order status; always use MCP tools.\n"
         "2. ASK vs ACT:\n"

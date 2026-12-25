@@ -229,3 +229,28 @@ class ChatSession(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
+
+
+class UserPreference(Base):
+    """Persistent cross-session soft preference memory per user (G2)."""
+
+    __tablename__ = "user_preferences"
+
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    favorite_cuisines: Mapped[list[str]] = mapped_column(
+        TextListType, nullable=False, default=list
+    )
+    disliked_items: Mapped[list[str]] = mapped_column(
+        TextListType, nullable=False, default=list
+    )
+    spice_preference: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    notes: Mapped[list[str]] = mapped_column(TextListType, nullable=False, default=list)
+    recent_dishes: Mapped[list[str]] = mapped_column(
+        TextListType, nullable=False, default=list
+    )
+    order_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )

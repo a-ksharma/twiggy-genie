@@ -342,3 +342,25 @@ class ChatSessionResponse(BaseModel):
     session_id: str
     messages: list[ChatHistoryMessage]
     updated_at: datetime
+
+
+class UserPreferenceResponse(BaseModel):
+    """Cross-session soft preference memory returned by GET/PATCH /api/preferences."""
+
+    favorite_cuisines: list[str] = Field(default_factory=list)
+    disliked_items: list[str] = Field(default_factory=list)
+    spice_preference: Literal["mild", "medium", "spicy"] | None = None
+    notes: list[str] = Field(default_factory=list)
+    recent_dishes: list[str] = Field(default_factory=list)
+    order_count: int = 0
+    updated_at: datetime | None = None
+
+
+class UserPreferenceUpdateRequest(BaseModel):
+    """Body for PATCH /api/preferences."""
+
+    favorite_cuisines: list[str] | None = None
+    disliked_items: list[str] | None = None
+    spice_preference: Literal["mild", "medium", "spicy"] | None = None
+    clear_spice_preference: bool = False
+    notes: list[str] | None = None

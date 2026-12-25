@@ -10,6 +10,7 @@ How this works / why:
 - Converts `TwiggyError` domain exceptions into structured JSON responses.
 """
 
+import asyncio
 from collections import defaultdict, deque
 import json
 from pathlib import Path
@@ -47,6 +48,8 @@ from twiggy.schemas import (
     SetCartItemRequest,
     SignupRequest,
     TokenMetadataResponse,
+    UserPreferenceResponse,
+    UserPreferenceUpdateRequest,
     UserProfileResponse,
 )
 from twiggy.services.auth import (
@@ -76,6 +79,13 @@ from twiggy.services.orders import (
     place_order,
     preview_order,
     track_order,
+)
+from twiggy.services.preferences import (
+    clear_user_preferences,
+    format_preference_memory,
+    get_user_preferences,
+    learn_preferences_from_message,
+    update_user_preferences,
 )
 
 PUBLIC_INDEX = Path(__file__).resolve().parent / "public" / "index.html"
@@ -341,6 +351,46 @@ def patch_me(
     return _to_profile(updated)
 
 
+@app.get("/api/preferences", response_model=UserPreferenceResponse)
+def get_preferences(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(db_mod.get_db),
+) -> UserPreferenceResponse:
+    """Return persistent cross-session preference memory for the caller (G2)."""
+    return get_user_preferences(db, user.id)
+
+
+@app.patch("/api/preferences", response_model=UserPreferenceResponse)
+def patch_preferences(
+    payload: UserPreferenceUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(db_mod.get_db),
+) -> UserPreferenceResponse:
+    """Update persistent cross-session preference memory for the caller (G2)."""
+    updated = update_user_preferences(
+        db,
+        user.id,
+        favorite_cuisines=payload.favorite_cuisines,
+        disliked_items=payload.disliked_items,
+        spice_preference=payload.spice_preference,
+        clear_spice_preference=payload.clear_spice_preference,
+        notes=payload.notes,
+    )
+    db.commit()
+    return updated
+
+
+@app.delete("/api/preferences", response_model=UserPreferenceResponse)
+def delete_preferences(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(db_mod.get_db),
+) -> UserPreferenceResponse:
+    """Clear learned preference memory for the authenticated user (G2)."""
+    cleared = clear_user_preferences(db, user.id)
+    db.commit()
+    return cleared
+
+
 @app.get("/api/restaurants", response_model=SearchRestaurantsOutput)
 def rest_search_restaurants(
     query: str | None = None,
@@ -486,6 +536,108 @@ def rest_cancel_order(
     return order
 
 
+def _resolve_authenticated_user_id(request: Request) -> str:
+    """Authenticate Bearer token or session cookie without holding a DB session open."""
+    auth_header = request.headers.get("authorization", "")
+    session_cookie = request.cookies.get(SESSION_COOKIE_NAME)
+    with db_mod.session_scope() as db:
+        if auth_header.lower().startswith("bearer "):
+            raw_token = auth_header[7:].strip()
+            user = authenticate_bearer_token(db, raw_token)
+            if user is not None:
+                return user.id
+            raise TwiggyError(UNAUTHORIZED, "Invalid or revoked bearer token.", 401)
+        uid = verify_session_token(session_cookie)
+        if uid is not None and get_user_by_id(db, uid) is not None:
+            return uid
+    raise TwiggyError(UNAUTHORIZED, "Authentication required.", 401)
+
+
+@app.get("/api/orders/{order_id}/stream")
+async def stream_order_status(
+    order_id: str,
+    request: Request,
+    interval_seconds: float = Query(default=2.0, ge=0.1, le=10.0),
+    max_seconds: float = Query(default=20.0, ge=0.2, le=45.0),
+) -> StreamingResponse:
+    """Short-lived SSE stream emitting order lifecycle changes; client reconnects (G3)."""
+    user_id = _resolve_authenticated_user_id(request)
+    with db_mod.session_scope() as db:
+        user = get_user_by_id(db, user_id)
+        if user is None:
+            raise TwiggyError(UNAUTHORIZED, "Authentication required.", 401)
+        initial_view = track_order(db, user, order_id)
+
+    async def event_stream():
+        yield f"retry: {int(interval_seconds * 1000)}\n"
+        yield _format_sse("status", initial_view.model_dump(mode="json"))
+        if initial_view.status in ("DELIVERED", "CANCELLED"):
+            yield _format_sse(
+                "end",
+                {
+                    "order_id": initial_view.order_id,
+                    "status": initial_view.status,
+                    "terminal": True,
+                },
+            )
+            return
+
+        last_sig = (
+            initial_view.status,
+            initial_view.minutes_remaining,
+            initial_view.cancellable,
+        )
+        deadline = time.monotonic() + max_seconds
+        try:
+            while time.monotonic() < deadline:
+                if await request.is_disconnected():
+                    return
+                remaining = deadline - time.monotonic()
+                await asyncio.sleep(min(interval_seconds, max(0.05, remaining)))
+                with db_mod.session_scope() as db:
+                    user = get_user_by_id(db, user_id)
+                    if user is None:
+                        return
+                    current = track_order(db, user, order_id)
+
+                sig = (current.status, current.minutes_remaining, current.cancellable)
+                if sig != last_sig:
+                    last_sig = sig
+                    yield _format_sse("status", current.model_dump(mode="json"))
+
+                if current.status in ("DELIVERED", "CANCELLED"):
+                    yield _format_sse(
+                        "end",
+                        {
+                            "order_id": current.order_id,
+                            "status": current.status,
+                            "terminal": True,
+                        },
+                    )
+                    return
+
+            yield _format_sse(
+                "reconnect",
+                {
+                    "order_id": order_id,
+                    "status": last_sig[0],
+                    "terminal": False,
+                },
+            )
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 def _format_sse(event: str, data: dict[str, Any]) -> str:
     """Encode an SSE frame cleanly with UTF-8 JSON."""
     payload = json.dumps(data, ensure_ascii=False, default=str)
@@ -562,6 +714,9 @@ def _resolve_chat_context(
         else:
             history = list(chat_session.messages or [])
 
+        learn_preferences_from_message(db, user.id, payload.message)
+        prefs_summary = format_preference_memory(get_user_preferences(db, user.id))
+
         user_snapshot = {
             "id": user.id,
             "city": user.city,
@@ -569,6 +724,7 @@ def _resolve_chat_context(
             "allergens": list(user.allergens or []),
             "budget": user.budget,
             "address": user.address,
+            "preferences": prefs_summary,
         }
         return user_snapshot, raw_bearer, cookie_to_set, chat_session.id, history
 

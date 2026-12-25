@@ -18,7 +18,9 @@ All on Vercel (FastAPI app.py). One repo, one deploy.
 - Stateless MCP + lazy simulator fit serverless (no timers, no in-memory sessions).
 
 ## Data model
-See `docs/DATASET.md` (schema decisions) plus `chat_sessions` (`id`, `user_id`, `messages`, `created_at`, `updated_at`) in `twiggy/models.py` for serverless multi-turn Genie conversation history scoped per user.
+See `docs/DATASET.md` (schema decisions) plus:
+- `chat_sessions` (`id`, `user_id`, `messages`, `created_at`, `updated_at`) in `twiggy/models.py` for serverless multi-turn Genie conversation history scoped per user.
+- `user_preferences` (`user_id`, `favorite_cuisines`, `disliked_items`, `spice_preference`, `notes`, `recent_dishes`, `order_count`, `updated_at`) for cross-session soft preference memory (G2).
 
 ## Confirmation id (walkthrough Q1)
 Created only by `preview_order` (`twiggy/policy/confirmation.py`); bound to `user_id + cart_hash + total + expires_at (5 min)`; single-use; verified and atomically marked `used_at` in SQL inside `place_order`. A prompt or model cannot forge, reuse, share across users, or carry it across a changed cart.
@@ -48,7 +50,7 @@ Encoded in `twiggy/agent/prompt.py` and verified across multi-turn flows:
 ## ETA
 `eta = max(prep_minutes in cart) + ceil(haversine_km / AVG_SPEED_KMPH * 60) + HANDOFF_MIN` (`avg_speed_kmph = 20.0`, `handoff_minutes = 5`, `delivery_fee_rupees = 30` in `twiggy/config.py`). Uses `user.lat`/`user.lng` when set, else the city centroid (mean restaurant coordinates for `user.city`).
 
-## Simulator
+## Simulator & live SSE tracking (G3)
 Lazy status computed on read from `(now - placed_at) * SIM_SPEED`:
 - `0 .. min(30s, 10% ETA)` -> `PLACED` (cancellable)
 - `.. min(120s, 25% ETA)` -> `ACCEPTED` (cancellable)
@@ -56,6 +58,10 @@ Lazy status computed on read from `(now - placed_at) * SIM_SPEED`:
 - `.. 100% ETA` -> `OUT_FOR_DELIVERY`
 - `>= 100% ETA` -> `DELIVERED`
 Cancellation sets `cancelled_at` (`CANCELLED`) and is rejected (`NOT_CANCELLABLE`) once status reaches `PREPARING` or later.
+`GET /api/orders/{order_id}/stream` runs a short-lived SSE loop (`<= 20s`, within Vercel's 60s limit) emitting `status`, `reconnect`, and terminal `end` events; `public/index.html` connects via `EventSource` and auto-reconnects until `DELIVERED` or `CANCELLED`.
+
+## Preference memory (G2)
+`twiggy/services/preferences.py` captures soft preferences deterministically from explicit chat cues (`"remember ..."`, `"I prefer mild/spicy"`, `"I dislike ..."`, liked cuisines) and completed orders (`place_order()`), exposing `GET/PATCH/DELETE /api/preferences`. Non-empty memory is appended as a compact one-line soft hint in Genie's system prompt; current-turn instructions always override it, and `twiggy/policy/` guardrails never relax.
 
 ## Trade-offs / limitations
 (Fill in as built.)
