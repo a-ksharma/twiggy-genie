@@ -81,6 +81,25 @@ def _extract_retry_after_seconds(exc: RateLimitError | APIStatusError) -> float 
         return None
 
 
+def _is_exhausted_rate_limit(exc: RateLimitError | APIStatusError) -> bool:
+    """Return True when Groq marks a quota/RPD limit as non-retryable or >30s wait."""
+    response = getattr(exc, "response", None)
+    if response is None:
+        return False
+    should_retry = str(response.headers.get("x-should-retry") or "").strip().lower()
+    if should_retry == "false":
+        return True
+    raw = response.headers.get("retry-after")
+    if raw:
+        cleaned = raw.strip().lower().rstrip("s")
+        try:
+            if float(cleaned) > 30.0:
+                return True
+        except ValueError:
+            pass
+    return False
+
+
 def _compute_backoff_seconds(
     attempt: int,
     exc: Exception | None = None,
@@ -186,6 +205,9 @@ class GroqLLMClient:
                     last_was_tool_schema_400 = False
                     if emitted_any:
                         raise
+                    if _is_exhausted_rate_limit(exc):
+                        self._cooldown_until[model_name] = time.monotonic() + 300.0
+                        break
                     wait_sec = _compute_backoff_seconds(attempt, exc)
                     # Record short cooldown so subsequent steps in this turn skip exhausted buckets.
                     if wait_sec > 2.5 or attempt + 1 >= self.max_retries:
@@ -231,8 +253,12 @@ class GroqLLMClient:
                             continue
                         break
                     if exc.status_code in (429, 500, 502, 503, 504):
+                        if exc.status_code == 429 and _is_exhausted_rate_limit(exc):
+                            self._cooldown_until[model_name] = time.monotonic() + 300.0
+                            break
                         wait_sec = _compute_backoff_seconds(attempt, exc)
                         if has_more_models and exc.status_code == 429 and wait_sec > 2.5:
+                            self._cooldown_until[model_name] = time.monotonic() + max(10.0, wait_sec)
                             break
                         if (
                             attempt + 1 < self.max_retries

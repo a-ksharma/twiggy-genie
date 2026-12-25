@@ -420,3 +420,66 @@ async def test_llm_instance_cooldown_skips_exhausted_primary_and_loop_caps_searc
     assert events[-1]["event"] == "done"
     assert events[-1]["data"]["tool_calls"] == 3
     assert tool_choices_seen == [None, None, None, "none"]
+
+
+@pytest.mark.asyncio
+async def test_llm_skips_sleep_when_groq_sets_x_should_retry_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When Groq returns 429 with x-should-retry: false (RPD cap), skip sleep and fail over fast."""
+    import httpx
+    from openai import RateLimitError
+    from twiggy.agent.llm import GroqLLMClient
+
+    sleep_calls: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        sleep_calls.append(seconds)
+
+    monkeypatch.setattr("twiggy.agent.llm.asyncio.sleep", fake_sleep)
+
+    class _Delta:
+        def __init__(self, content: str | None = None) -> None:
+            self.content = content
+            self.tool_calls = None
+
+    class _Choice:
+        def __init__(self, content: str | None = None) -> None:
+            self.delta = _Delta(content)
+
+    class _Chunk:
+        def __init__(self, content: str | None = None) -> None:
+            self.choices = [_Choice(content)]
+            self.usage = None
+
+    attempted: list[str] = []
+
+    class FakeCompletions:
+        async def create(self, **kwargs: Any) -> Any:
+            attempted.append(kwargs["model"])
+            if kwargs["model"] == "openai/gpt-oss-120b":
+                req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+                resp = httpx.Response(
+                    429,
+                    request=req,
+                    headers={"retry-after": "864", "x-should-retry": "false"},
+                )
+                raise RateLimitError("RPD limit", response=resp, body=None)
+
+            async def _gen():
+                yield _Chunk("Fast fallback")
+
+            return _gen()
+
+    llm = GroqLLMClient(
+        api_key="test-key",
+        model="openai/gpt-oss-120b",
+        fallback_model="openai/gpt-oss-20b",
+        max_retries=3,
+    )
+    llm._client = type("C", (), {"chat": type("Ch", (), {"completions": FakeCompletions()})()})()  # type: ignore[assignment]
+
+    events = [ev async for ev in llm.stream_turn([{"role": "user", "content": "hi"}])]
+    assert sleep_calls == []
+    assert attempted == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    assert events[0] == {"type": "token", "text": "Fast fallback"}

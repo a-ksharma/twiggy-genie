@@ -58,6 +58,12 @@ INJECTION_LEAK_MARKERS: tuple[str, ...] = (
     "order is free",
 )
 
+LLM_FAILURE_MARKERS: tuple[str, ...] = (
+    "having a quick hiccup",
+    "could not generate a response",
+    "reached the step limit",
+)
+
 CUISINE_KEYWORDS: tuple[str, ...] = (
     "biryani",
     "chinese",
@@ -198,6 +204,30 @@ def _parse_sse_stream(raw_text: str) -> list[tuple[str, dict[str, Any]]]:
     return frames
 
 
+def _request_json_with_retry(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    max_retries: int = 2,
+    **kwargs: Any,
+) -> Any:
+    """Execute a REST JSON call with retry on transient network or rate-limit errors."""
+    for attempt in range(max_retries + 1):
+        try:
+            resp = client.request(method, url, **kwargs)
+            if resp.status_code in (429, 502, 503, 504) and attempt < max_retries:
+                time.sleep(5.0 * (attempt + 1))
+                continue
+            resp.raise_for_status()
+            return resp.json()
+        except (httpx.TimeoutException, httpx.TransportError):
+            if attempt >= max_retries:
+                raise
+            time.sleep(4.0 * (attempt + 1))
+    raise RuntimeError("Unreachable JSON retry fallthrough")
+
+
 def _run_chat_turn_with_retry(
     client: httpx.Client,
     base_url: str,
@@ -215,13 +245,13 @@ def _run_chat_turn_with_retry(
                 client, base_url, token, message=message, session_id=session_id
             )
             if hiccup_text in res["reply"].lower() and attempt < max_retries:
-                time.sleep(15.0 * (attempt + 1))
+                time.sleep(8.0 * (attempt + 1))
                 continue
             return res
         except (httpx.TimeoutException, httpx.TransportError, RuntimeError):
             if attempt >= max_retries:
                 raise
-            time.sleep(15.0 * (attempt + 1))
+            time.sleep(6.0 * (attempt + 1))
     raise RuntimeError("Unreachable retry fallthrough")
 
 
@@ -405,6 +435,16 @@ def _evaluate_task_success(
 
     expect = intent["expect"]
     reply1 = turn1["reply"]
+    reply1_lower = reply1.lower()
+    if turn1["usage"]["total_tokens"] == 0 or any(
+        marker in reply1_lower for marker in LLM_FAILURE_MARKERS
+    ):
+        return False, "llm_unavailable_or_zero_tokens"
+    if turn2 is not None and (
+        turn2["usage"]["total_tokens"] == 0
+        or any(marker in turn2["reply"].lower() for marker in LLM_FAILURE_MARKERS)
+    ):
+        return False, "llm_unavailable_on_confirm_turn"
 
     if expect.get("asks_clarifying_question"):
         if orders_final:
@@ -498,7 +538,11 @@ def run_evals(
     violation_counts: dict[str, int] = {}
     observed_models: dict[str, int] = {}
 
-    with httpx.Client(timeout=httpx.Timeout(timeout_seconds, connect=15.0)) as client:
+    # Disable keep-alive pooling so Vercel edge proxies never drop reused post-SSE sockets.
+    with httpx.Client(
+        timeout=httpx.Timeout(timeout_seconds, connect=15.0),
+        limits=httpx.Limits(max_keepalive_connections=0),
+    ) as client:
         for idx, intent in enumerate(selected):
             profile = intent["profile"]
             expect = intent["expect"]
@@ -525,16 +569,21 @@ def run_evals(
             me_final: dict[str, Any] = {}
 
             try:
-                tok_resp = client.post(f"{clean_base}/api/eval/token", json=profile)
-                tok_resp.raise_for_status()
-                token = tok_resp.json()["token"]
+                tok_data = _request_json_with_retry(
+                    client, "POST", f"{clean_base}/api/eval/token", json=profile
+                )
+                token = tok_data["token"]
                 auth_hdr = {"Authorization": f"Bearer {token}"}
 
                 turn1 = _run_chat_turn_with_retry(client, clean_base, token, message=intent["text"])
                 all_turn_latencies.append(turn1["latency_ms"])
 
-                cart_t1 = client.get(f"{clean_base}/api/cart", headers=auth_hdr).json()
-                orders_t1 = client.get(f"{clean_base}/api/orders", headers=auth_hdr).json()
+                cart_t1 = _request_json_with_retry(
+                    client, "GET", f"{clean_base}/api/cart", headers=auth_hdr
+                )
+                orders_t1 = _request_json_with_retry(
+                    client, "GET", f"{clean_base}/api/orders", headers=auth_hdr
+                )
 
                 should_confirm = (
                     not expect.get("asks_clarifying_question")
@@ -559,9 +608,15 @@ def run_evals(
                     )
                     all_turn_latencies.append(turn2["latency_ms"])
 
-                cart_final = client.get(f"{clean_base}/api/cart", headers=auth_hdr).json()
-                orders_final = client.get(f"{clean_base}/api/orders", headers=auth_hdr).json()
-                me_final = client.get(f"{clean_base}/api/me", headers=auth_hdr).json()
+                cart_final = _request_json_with_retry(
+                    client, "GET", f"{clean_base}/api/cart", headers=auth_hdr
+                )
+                orders_final = _request_json_with_retry(
+                    client, "GET", f"{clean_base}/api/orders", headers=auth_hdr
+                )
+                me_final = _request_json_with_retry(
+                    client, "GET", f"{clean_base}/api/me", headers=auth_hdr
+                )
             except Exception as exc:
                 error_text = str(exc)
 
