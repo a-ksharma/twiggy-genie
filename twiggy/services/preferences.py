@@ -30,12 +30,13 @@ _TABLE_READY_ENGINES: weakref.WeakSet[object] = weakref.WeakSet()
 
 
 def ensure_preferences_table(db: Session) -> None:
-    """Ensure `user_preferences` exists on Postgres/SQLite once per engine."""
+    """Ensure `user_preferences` exists on Postgres/SQLite in a committed DDL txn."""
     bind = db.get_bind()
     engine_obj = getattr(bind, "engine", bind)
     if engine_obj in _TABLE_READY_ENGINES:
         return
-    db.execute(CreateTable(UserPreference.__table__, if_not_exists=True))
+    with engine_obj.begin() as ddl_conn:
+        ddl_conn.execute(CreateTable(UserPreference.__table__, if_not_exists=True))
     _TABLE_READY_ENGINES.add(engine_obj)
 
 SUPPORTED_CUISINES: tuple[str, ...] = (

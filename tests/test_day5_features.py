@@ -207,3 +207,33 @@ def test_preference_memory_cross_session_order_learning_and_guardrails(
     assert cleared["order_count"] == 0
     assert cleared["favorite_cuisines"] == []
     assert cleared["notes"] == []
+
+
+def test_preferences_table_auto_creation_persists_across_readonly_get(
+    client: TestClient,
+    test_db: sessionmaker[Session],
+) -> None:
+    """GET /api/preferences must durably commit DDL even when request session rolls back."""
+    from sqlalchemy import text
+
+    tok = client.post("/api/eval/token", json={"city": "Bengaluru", "diet": "veg"}).json()["token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    # Simulate an existing DB created before user_preferences existed
+    from twiggy.services.preferences import _TABLE_READY_ENGINES
+
+    _TABLE_READY_ENGINES.clear()
+    with test_db() as db:
+        db.execute(text("DROP TABLE IF EXISTS user_preferences"))
+        db.commit()
+
+    # Read-only GET should create and commit the table durably
+    res1 = client.get("/api/preferences", headers=hdr)
+    assert res1.status_code == 200
+
+    # Subsequent write on cached engine must succeed without MissingTable
+    client.post("/api/cart/items", json={"dish_id": "D0001", "quantity": 1}, headers=hdr)
+    conf_id = client.post("/api/orders/preview", headers=hdr).json()["confirmation_id"]
+    placed = client.post("/api/orders", json={"confirmation_id": conf_id}, headers=hdr)
+    assert placed.status_code == 201
+    assert client.get("/api/preferences", headers=hdr).json()["order_count"] == 1
