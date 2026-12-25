@@ -237,3 +237,63 @@ def test_preferences_table_auto_creation_persists_across_readonly_get(
     placed = client.post("/api/orders", json={"confirmation_id": conf_id}, headers=hdr)
     assert placed.status_code == 201
     assert client.get("/api/preferences", headers=hdr).json()["order_count"] == 1
+
+
+def test_catalog_search_filters_descriptor_stopwords_for_meal_and_diet_queries(
+    client: TestClient,
+) -> None:
+    """Queries like 'light jain lunch' or 'vegetarian dinner' ignore non-dish descriptors."""
+    tok_jain = client.post(
+        "/api/eval/token", json={"city": "Mumbai", "diet": "jain"}
+    ).json()["token"]
+    hdr_jain = {"Authorization": f"Bearer {tok_jain}"}
+
+    res_lunch = client.get(
+        "/api/restaurants",
+        params={"query": "light jain lunch", "limit": 5},
+        headers=hdr_jain,
+    )
+    assert res_lunch.status_code == 200
+    assert res_lunch.json()["total_matches"] >= 1
+    for rest in res_lunch.json()["restaurants"]:
+        for dish in rest["best_matching_dishes"]:
+            assert dish["veg_type"] == "veg"
+            assert dish["jain_friendly"] is True
+
+    tok_veg = client.post(
+        "/api/eval/token", json={"city": "Bengaluru", "diet": "veg", "allergens": ["dairy"]}
+    ).json()["token"]
+    res_dinner = client.get(
+        "/api/restaurants",
+        params={"query": "vegetarian dinner", "max_price": 320, "limit": 5},
+        headers={"Authorization": f"Bearer {tok_veg}"},
+    )
+    assert res_dinner.status_code == 200
+    assert res_dinner.json()["total_matches"] >= 1
+
+
+def test_same_host_mcp_target_uses_in_process_asgi_transport() -> None:
+    """Same-host MCP_URL resolves to ASGI transport while external host uses network."""
+    from types import SimpleNamespace
+
+    class FakeURL:
+        def __init__(self, hostname: str) -> None:
+            self.hostname = hostname
+
+    settings = get_settings()
+    orig_mcp = settings.mcp_url
+    try:
+        settings.mcp_url = "https://example.vercel.app/mcp"
+        url_same, factory_same = app_mod._resolve_chat_mcp_target(
+            SimpleNamespace(url=FakeURL("example.vercel.app"))  # type: ignore[arg-type]
+        )
+        assert url_same == "https://example.vercel.app/mcp"
+        assert factory_same is not None
+
+        url_ext, factory_ext = app_mod._resolve_chat_mcp_target(
+            SimpleNamespace(url=FakeURL("other-host.example.com"))  # type: ignore[arg-type]
+        )
+        assert url_ext == "https://example.vercel.app/mcp"
+        assert factory_ext is None
+    finally:
+        settings.mcp_url = orig_mcp

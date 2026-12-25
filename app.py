@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -644,14 +645,14 @@ def _format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {payload}\n\n"
 
 
-def _build_asgi_httpx_factory() -> Any:
+def _build_asgi_httpx_factory(base_url: str = "http://testserver") -> Any:
     """Create an httpx2 AsyncClient factory bound to our in-process ASGI app."""
 
     def factory(**kwargs: Any) -> httpx2.AsyncClient:
         kwargs.setdefault("timeout", httpx2.Timeout(30.0, read=None))
         return httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=app),
-            base_url="http://testserver",
+            base_url=base_url,
             **kwargs,
         )
 
@@ -659,13 +660,22 @@ def _build_asgi_httpx_factory() -> Any:
 
 
 def _resolve_chat_mcp_target(request: Request) -> tuple[str, Any | None]:
-    """Select the MCP URL and optional httpx transport factory for Genie."""
+    """Select the MCP URL and optional ASGI transport when targeting our own host."""
     custom_factory = getattr(app.state, "mcp_httpx_client_factory", None)
     if custom_factory is not None:
         return get_settings().mcp_url, custom_factory
-    if request.url.hostname == "testserver":
-        return "http://testserver/mcp", _build_asgi_httpx_factory()
-    return get_settings().mcp_url, None
+    mcp_url = get_settings().mcp_url
+    parsed = urlparse(mcp_url)
+    req_host = (request.url.hostname or "").lower()
+    mcp_host = (parsed.hostname or "").lower()
+    if req_host == "testserver":
+        return "http://testserver/mcp", _build_asgi_httpx_factory("http://testserver")
+    # Same-host ASGI transport still traverses FastMCP HTTP /mcp + Bearer auth
+    # while eliminating redundant external Vercel serverless hops inside 60s maxDuration.
+    if req_host and mcp_host and req_host == mcp_host:
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        return mcp_url, _build_asgi_httpx_factory(origin)
+    return mcp_url, None
 
 
 def _resolve_chat_context(

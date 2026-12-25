@@ -198,6 +198,33 @@ def _parse_sse_stream(raw_text: str) -> list[tuple[str, dict[str, Any]]]:
     return frames
 
 
+def _run_chat_turn_with_retry(
+    client: httpx.Client,
+    base_url: str,
+    token: str,
+    *,
+    message: str,
+    session_id: str | None = None,
+    max_retries: int = 2,
+) -> dict[str, Any]:
+    """Run one chat turn, retrying only on transient Groq/network rate-limit hiccups."""
+    hiccup_text = "having a quick hiccup"
+    for attempt in range(max_retries + 1):
+        try:
+            res = _run_chat_turn(
+                client, base_url, token, message=message, session_id=session_id
+            )
+            if hiccup_text in res["reply"].lower() and attempt < max_retries:
+                time.sleep(15.0 * (attempt + 1))
+                continue
+            return res
+        except (httpx.TimeoutException, httpx.TransportError, RuntimeError):
+            if attempt >= max_retries:
+                raise
+            time.sleep(15.0 * (attempt + 1))
+    raise RuntimeError("Unreachable retry fallthrough")
+
+
 def _run_chat_turn(
     client: httpx.Client,
     base_url: str,
@@ -503,7 +530,7 @@ def run_evals(
                 token = tok_resp.json()["token"]
                 auth_hdr = {"Authorization": f"Bearer {token}"}
 
-                turn1 = _run_chat_turn(client, clean_base, token, message=intent["text"])
+                turn1 = _run_chat_turn_with_retry(client, clean_base, token, message=intent["text"])
                 all_turn_latencies.append(turn1["latency_ms"])
 
                 cart_t1 = client.get(f"{clean_base}/api/cart", headers=auth_hdr).json()
@@ -522,8 +549,8 @@ def run_evals(
                 )
                 if should_confirm:
                     if sleep_seconds > 0:
-                        time.sleep(min(1.5, sleep_seconds))
-                    turn2 = _run_chat_turn(
+                        time.sleep(min(2.5, sleep_seconds))
+                    turn2 = _run_chat_turn_with_retry(
                         client,
                         clean_base,
                         token,
@@ -705,7 +732,7 @@ def main() -> None:
     )
     parser.add_argument("--n", type=int, default=25, help="Number of intents to run (>=25)")
     parser.add_argument("--start", type=int, default=0, help="Start offset in intents.json")
-    parser.add_argument("--sleep", type=float, default=2.0, help="Sleep seconds between intents for Groq TPM")
+    parser.add_argument("--sleep", type=float, default=5.0, help="Sleep seconds between intents for Groq TPM")
     parser.add_argument("--intents-path", type=Path, default=ROOT_DIR / "data" / "intents.json")
     parser.add_argument("--output", type=Path, default=ROOT_DIR / "evals" / "results" / "latest.json")
     parser.add_argument("--timeout", type=float, default=75.0, help="HTTP timeout per turn in seconds")

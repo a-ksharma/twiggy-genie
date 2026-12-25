@@ -32,9 +32,48 @@ from twiggy.services.eta import compute_travel_and_handoff, get_city_centroid, g
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
+# Generic meal/diet/request words that never appear in dish or restaurant names;
+# filtering them keeps multi-word queries like "light jain lunch" or "vegetarian
+# dinner" from returning false 0-match results on the first search call.
+_QUERY_DESCRIPTOR_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "food",
+        "foods",
+        "meal",
+        "meals",
+        "lunch",
+        "dinner",
+        "breakfast",
+        "snack",
+        "snacks",
+        "dish",
+        "dishes",
+        "something",
+        "anything",
+        "light",
+        "mild",
+        "spicy",
+        "veg",
+        "vegetarian",
+        "jain",
+        "eggetarian",
+        "nonveg",
+        "gluten",
+        "free",
+        "without",
+        "no",
+        "please",
+        "good",
+        "nice",
+        "best",
+        "recommend",
+    }
+)
+
 
 def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall(text.lower())
+    tokens = _TOKEN_RE.findall(text.lower())
+    return [tok for tok in tokens if tok not in _QUERY_DESCRIPTOR_STOPWORDS]
 
 
 def _token_matches(token: str, haystack: str) -> bool:

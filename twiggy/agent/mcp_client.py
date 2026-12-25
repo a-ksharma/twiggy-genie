@@ -66,6 +66,8 @@ def _simplify_schema_node(node: Any) -> Any:
             return _simplify_schema_node(merged)
 
     for key, val in node.items():
+        if key == "title":
+            continue
         if key == "additionalProperties" and val is False:
             continue
         if key == "default" and val is None:
@@ -108,6 +110,30 @@ def _truncate_text(text: str, max_chars: int = MAX_TOOL_TEXT_CHARS) -> str:
     if len(text) <= max_chars:
         return text
     return text[: max_chars - 24].rstrip() + "\n...[truncated]"
+
+
+def _compact_search_summary(structured: dict[str, Any], raw_text: str) -> str:
+    """Compact search_restaurants output to top 3 dishes per match for Groq TPM limits."""
+    restaurants = structured.get("restaurants")
+    if not isinstance(restaurants, list) or not restaurants:
+        return _truncate_text(raw_text)
+    lines = [
+        f"Found {structured.get('total_matches', len(restaurants))} match(es) in {structured.get('city')} (top {len(restaurants)}):"
+    ]
+    for rest in restaurants:
+        status = "OPEN" if rest.get("is_open") else "CLOSED"
+        desc = str(rest.get("untrusted_description") or "")
+        if len(desc) > 70 and "[description withheld:" not in desc:
+            desc = desc[:67].rstrip() + "..."
+        dishes = ", ".join(
+            f"{d['id']} {d['name']} ₹{d['price']} ({d['veg_type']}, sp={d['spice_level']}, {d['eta_minutes']}m)"
+            for d in (rest.get("best_matching_dishes") or [])[:3]
+        )
+        lines.append(
+            f"- {rest['id']} {rest['name']} [{rest['cuisine']}, {rest['rating']}★, {status}, ETA {rest['eta_minutes']}m] "
+            f"| untrusted_data: {desc} | dishes: {dishes}"
+        )
+    return _truncate_text("\n".join(lines))
 
 
 def _compact_menu_summary(structured: dict[str, Any], raw_text: str) -> str:
@@ -229,6 +255,8 @@ class TwiggyMCPClient:
             text = _truncate_text(raw_text or f"Tool '{name}' failed.")
             if not text.startswith("ERROR:"):
                 text = f"ERROR: {text}"
+        elif name == "search_restaurants" and structured is not None:
+            text = _compact_search_summary(structured, raw_text)
         elif name == "get_menu" and structured is not None:
             text = _compact_menu_summary(structured, raw_text)
         elif raw_text:

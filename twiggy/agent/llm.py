@@ -156,6 +156,8 @@ class GroqLLMClient:
 
         last_exc: Exception | None = None
         last_was_tool_schema_400 = False
+        total_backoff_slept = 0.0
+        max_round_backoff = 10.0
         for model_idx, model_name in enumerate(candidate_models):
             is_fallback = model_idx > 0
             has_more_models = model_idx + 1 < len(candidate_models)
@@ -179,10 +181,14 @@ class GroqLLMClient:
                     if emitted_any:
                         raise
                     wait_sec = _compute_backoff_seconds(attempt, exc)
-                    # If primary model is rate-limited for >5s, switch immediately to fallback model's separate bucket.
-                    if has_more_models and wait_sec > 5.0:
+                    # Switch immediately to fallback model's separate bucket if wait > 2.5s.
+                    if has_more_models and wait_sec > 2.5:
                         break
-                    if attempt + 1 < self.max_retries:
+                    if (
+                        attempt + 1 < self.max_retries
+                        and total_backoff_slept + wait_sec <= max_round_backoff
+                    ):
+                        total_backoff_slept += wait_sec
                         await asyncio.sleep(wait_sec)
                         continue
                     break
@@ -191,8 +197,13 @@ class GroqLLMClient:
                     last_was_tool_schema_400 = False
                     if emitted_any:
                         raise
-                    if attempt + 1 < self.max_retries:
-                        await asyncio.sleep(_compute_backoff_seconds(attempt, exc))
+                    wait_sec = _compute_backoff_seconds(attempt, exc)
+                    if (
+                        attempt + 1 < self.max_retries
+                        and total_backoff_slept + wait_sec <= max_round_backoff
+                    ):
+                        total_backoff_slept += wait_sec
+                        await asyncio.sleep(wait_sec)
                         continue
                     break
                 except APIStatusError as exc:
@@ -212,8 +223,15 @@ class GroqLLMClient:
                             continue
                         break
                     if exc.status_code in (429, 500, 502, 503, 504):
-                        if attempt + 1 < self.max_retries:
-                            await asyncio.sleep(_compute_backoff_seconds(attempt, exc))
+                        wait_sec = _compute_backoff_seconds(attempt, exc)
+                        if has_more_models and exc.status_code == 429 and wait_sec > 2.5:
+                            break
+                        if (
+                            attempt + 1 < self.max_retries
+                            and total_backoff_slept + wait_sec <= max_round_backoff
+                        ):
+                            total_backoff_slept += wait_sec
+                            await asyncio.sleep(wait_sec)
                             continue
                         break
                     raise
