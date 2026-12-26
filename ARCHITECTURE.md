@@ -38,8 +38,8 @@ FastMCP (`stateless_http=True`, `json_response=True`) mounted at `/mcp` with `Tw
 
 ## Genie agent (`twiggy/agent/` + `POST /api/chat`)
 - **MCP-only tool execution (`agent/mcp_client.py`)**: Genie connects to `/mcp` using FastMCP `Client` (`StreamableHttpTransport` + `BearerAuth`). Browser cookie sessions automatically mint/reuse an HTTP-only `twiggy_mcp_token` cookie; Bearer callers reuse their own token. Tool schemas are unwrapped (`anyOf` nullable fields simplified) and `get_menu` results compacted to stay inside Groq free-tier 8,000 TPM limits.
-- **Groq client (`agent/llm.py`)**: Uses `openai.AsyncOpenAI` against `https://api.groq.com/openai/v1` (`openai/gpt-oss-120b` primary, `openai/gpt-oss-20b` fallback). Handles HTTP 429 (`Retry-After` / `x-ratelimit-reset-tokens` backoff with fast fallback when wait > 5s), transient network/5xx errors, and Groq 400 `tool_use_failed` retries/fallback while tracking token usage.
-- **Tool loop & SSE (`agent/loop.py`, `app.py`)**: Bounded to `llm_max_steps = 8` (`temperature = 0.1`), emitting SSE `session`, `tool_call`, `tool_result`, `cart`, `order`, `token`, and `done` frames. Final step enforces `tool_choice="none"` while keeping tool definitions schema-valid.
+- **Groq client (`agent/llm.py`)**: Uses `openai.AsyncOpenAI` against `https://api.groq.com/openai/v1` (`openai/gpt-oss-120b` primary, `openai/gpt-oss-20b` fallback). Handles HTTP 429 (`Retry-After` / `x-ratelimit-reset-tokens` backoff with fast fallback when wait > 2.5s or `x-should-retry: false`, plus per-turn model cooldown), transient network/5xx errors, and Groq 400 `tool_use_failed` retries/fallback while tracking token usage.
+- **Tool loop & SSE (`agent/loop.py`, `app.py`)**: Bounded to `llm_max_steps = 8` (`temperature = 0.1`), forces `tool_choice="none"` after 3 search/menu calls or 35s elapsed, compacts older search outputs in history, and emits SSE `session`, `tool_call`, `tool_result`, `cart`, `order`, `token`, and `done` frames.
 
 ## Ask vs act (walkthrough Q2)
 Encoded in `twiggy/agent/prompt.py` and verified across multi-turn flows:
@@ -63,5 +63,13 @@ Cancellation sets `cancelled_at` (`CANCELLED`) and is rejected (`NOT_CANCELLABLE
 ## Preference memory (G2)
 `twiggy/services/preferences.py` captures soft preferences deterministically from explicit chat cues (`"remember ..."`, `"I prefer mild/spicy"`, `"I dislike ..."`, liked cuisines) and completed orders (`place_order()`), exposing `GET/PATCH/DELETE /api/preferences`. Non-empty memory is appended as a compact one-line soft hint in Genie's system prompt; current-turn instructions always override it, and `twiggy/policy/` guardrails never relax.
 
+## Eval failure log (walkthrough Q3)
+All 4 live evaluation runs and code fixes are documented in [`docs/EVAL_LOG.md`](docs/EVAL_LOG.md), improving end-to-end live task success from Run 1 timeouts and Run 3's Groq-capped `16/25 (64.0%)` to **Run 4's `23/25 (92.0%)` with `0` constraint violations**.
+
 ## Trade-offs / limitations
-(Fill in as built.)
+- **Groq free-tier quotas & latency**: `openai/gpt-oss-120b` (8,000 TPM) and `openai/gpt-oss-20b` are tight on free-tier TPM/RPD, triggering automatic fallback to `20b` and raising p50/p95 turn latency (`23.3s` / `34.6s` in Run 4).
+- **Reasoning-model output edge cases**: `openai/gpt-oss-20b` occasionally exhausts its default `2,048` completion token budget on internal reasoning without emitting text/tool calls (Run 4 Intent #17), and `120b` can omit `Ref: <confirmation_id>` from Turn 1 preview text so Turn 2 re-previews instead of placing immediately (Run 4 Intent #2).
+- **Per-instance serverless state**: `_EVAL_RATE_BUCKETS` (`/api/eval/token` rate limiter) and `GroqLLMClient._cooldown_until` live in process memory per Vercel function instance rather than Redis, so limits are per-warm-instance rather than globally coordinated.
+- **Lazy simulator & short SSE windows**: Order progression (`PLACED` -> `DELIVERED`) is computed lazily on read from `(now - placed_at) * SIM_SPEED` with no background workers; `GET /api/orders/{id}/stream` caps each connection at `<= 20s` (sending a `reconnect` event) to stay well below Vercel's 60s `maxDuration`.
+- **Deterministic keyword search**: `catalog.py` matches filtered query tokens/stems against dish/restaurant names and cuisines using a small descriptor stopword list rather than semantic vector embeddings, keeping cold starts fast and dependencies minimal.
+- **City centroid fallback**: When a user's profile has no saved `lat`/`lng`, ETA uses the mean coordinates of seeded restaurants in `user.city` instead of external geocoding.
