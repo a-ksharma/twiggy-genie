@@ -311,9 +311,10 @@ def mcp_get_menu(
     name="add_to_cart",
     description=(
         "Add a dish (e.g. D0001) or set its quantity in the caller's cart "
-        "(quantity=0 removes it; max 10 per item). Server guardrails reject closed "
-        "restaurants, allergen/diet conflicts, and mixing restaurants unless "
-        "replace_cart=true."
+        "(quantity=0 removes it; max 10 per item). Returns the complete updated cart "
+        "(items, subtotal, delivery fee, total, ETA, warnings) so no extra view_cart "
+        "call is needed. Server guardrails reject closed restaurants, allergen/diet "
+        "conflicts, and mixing restaurants unless replace_cart=true."
     ),
     output_schema=CartView.model_json_schema(),
 )

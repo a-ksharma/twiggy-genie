@@ -1,16 +1,16 @@
 """Hand-written async MCP tool-calling loop for Twiggy Genie.
 
 How this works / why:
-- Replaces heavy agent frameworks with a transparent ~150-line tool loop so the
-  owner can walk through every line:
+- Transparent ~180-line tool loop without LangChain/LangGraph:
     1. Open a FastMCP `Client` session to `/mcp` with the caller's bearer token.
     2. Discover the 8 MCP tools dynamically and convert them to OpenAI `tools`.
-    3. Loop up to `max_steps` (default 8): stream Groq completion -> if tool
-       calls requested, execute each over MCP and append `tool` results -> repeat;
-       otherwise finish and emit usage/summary.
-- Emits structured SSE event dicts (`tool_call`, `tool_result`, `cart`, `order`,
-  `token`, `done`, `error`) so both the web UI and the Day-5 eval harness receive
-  full observability into every MCP call and token cost.
+    3. Loop up to `max_steps` (default 8): stream completion -> execute one or
+       more tool calls via `/mcp` (parallel/multi-tool rounds supported cleanly) ->
+       append compact results -> repeat until final answer.
+- Guarantees `Ref: <confirmation_id>` is preserved whenever `preview_order`
+  succeeds in a turn so Turn 2 `"yes"` never wastes extra LLM calls re-previewing.
+- Falls back cleanly into Degraded No-LLM Mode (`twiggy/agent/degraded.py`) when
+  every LLM provider fails or is cooling down, never showing raw errors.
 """
 
 from __future__ import annotations
@@ -22,7 +22,12 @@ from typing import Any
 
 from mcp.shared._httpx_utils import McpHttpClientFactory
 
-from twiggy.agent.llm import GroqLLMClient, TokenUsage
+from twiggy.agent.degraded import run_degraded_mcp_turn
+from twiggy.agent.llm import (
+    GroqLLMClient,
+    TokenUsage,
+    get_earliest_cooldown_retry,
+)
 from twiggy.agent.mcp_client import TwiggyMCPClient
 from twiggy.agent.prompt import build_system_prompt
 from twiggy.config import get_settings
@@ -107,6 +112,7 @@ async def _llm_friendly_recovery(
                     round_usage.get("total_tokens", 0),
                     chunk.get("model", usage.model),
                     bool(chunk.get("fallback_used", False)),
+                    str(chunk.get("provider") or ""),
                 )
                 if not collected and chunk.get("content"):
                     collected.append(chunk["content"])
@@ -114,13 +120,20 @@ async def _llm_friendly_recovery(
     except Exception:
         pass
 
-    if not "".join(collected).strip():
-        fallback = (
-            "I couldn't complete that lookup right now—could you tell me the cuisine or dish you're looking for?"
-        )
-        yield {"event": "token", "data": {"text": fallback}}
-        collected.append(fallback)
     yield {"event": "recovery_done", "data": {"reply": "".join(collected).strip()}}
+
+
+def _ensure_preview_ref_suffix(
+    reply_text: str,
+    latest_preview: dict[str, Any] | None,
+) -> str:
+    """Return missing `Ref: <confirmation_id>` suffix if reply omitted it."""
+    if not latest_preview:
+        return ""
+    conf_id = str(latest_preview.get("confirmation_id") or "").strip()
+    if not conf_id or conf_id in reply_text:
+        return ""
+    return f"\n\nRef: `{conf_id}`"
 
 
 async def run_genie_turn(
@@ -153,20 +166,20 @@ async def run_genie_turn(
     turn_started = time.monotonic()
     latest_cart: dict[str, Any] | None = None
     latest_order: dict[str, Any] | None = None
+    latest_preview: dict[str, Any] | None = None
     reply_chunks: list[str] = []
     tools: list[dict[str, Any]] | None = None
     search_tool_msg_indices: list[int] = []
 
-    try:
-        async with TwiggyMCPClient(
-            bearer_token=bearer_token,
-            mcp_url=mcp_url,
-            httpx_client_factory=httpx_client_factory,
-        ) as mcp_client:
+    async with TwiggyMCPClient(
+        bearer_token=bearer_token,
+        mcp_url=mcp_url,
+        httpx_client_factory=httpx_client_factory,
+    ) as mcp_client:
+        try:
             tools = await mcp_client.list_openai_tools()
 
             for step in range(step_limit):
-                # Force final text summary on the last step, after 3 searches, or near Vercel deadline.
                 elapsed_sec = time.monotonic() - turn_started
                 is_final_step = (
                     step == step_limit - 1
@@ -201,19 +214,26 @@ async def run_genie_turn(
                                 recovered_reply = rec["data"]["reply"]
                             else:
                                 yield rec
-                        final_reply = ("".join(reply_chunks) + recovered_reply).strip()
-                        yield {
-                            "event": "done",
-                            "data": {
-                                "session_id": session_id,
-                                "reply": final_reply,
-                                "tool_calls": tool_call_count,
-                                "usage": usage.to_dict(),
-                                "cart": latest_cart,
-                                "order": latest_order,
-                            },
-                        }
-                        return
+                        if recovered_reply:
+                            final_reply = ("".join(reply_chunks) + recovered_reply).strip()
+                            ref_suffix = _ensure_preview_ref_suffix(final_reply, latest_preview)
+                            if ref_suffix:
+                                final_reply += ref_suffix
+                                yield {"event": "token", "data": {"text": ref_suffix}}
+                            yield {
+                                "event": "done",
+                                "data": {
+                                    "session_id": session_id,
+                                    "reply": final_reply,
+                                    "tool_calls": tool_call_count,
+                                    "usage": usage.to_dict(),
+                                    "cart": latest_cart,
+                                    "order": latest_order,
+                                    "preview": latest_preview,
+                                    "degraded": False,
+                                },
+                            }
+                            return
                     raise
 
                 if round_response is None:
@@ -226,6 +246,7 @@ async def run_genie_turn(
                     round_usage.get("total_tokens", 0),
                     round_response.get("model", usage.model),
                     bool(round_response.get("fallback_used", False)),
+                    str(round_response.get("provider") or ""),
                 )
 
                 tool_calls = round_response.get("tool_calls") or []
@@ -243,6 +264,10 @@ async def run_genie_turn(
                             or "I could not generate a response for that request. Please try again."
                         )
                         yield {"event": "token", "data": {"text": final_reply}}
+                    ref_suffix = _ensure_preview_ref_suffix(final_reply, latest_preview)
+                    if ref_suffix:
+                        final_reply += ref_suffix
+                        yield {"event": "token", "data": {"text": ref_suffix}}
                     yield {
                         "event": "done",
                         "data": {
@@ -252,6 +277,8 @@ async def run_genie_turn(
                             "usage": usage.to_dict(),
                             "cart": latest_cart,
                             "order": latest_order,
+                            "preview": latest_preview,
+                            "degraded": False,
                         },
                     }
                     return
@@ -264,10 +291,10 @@ async def run_genie_turn(
                     }
                 )
                 if content_text:
-                    # Separate any pre-tool preamble from the final answer stream.
                     reply_chunks.append("\n\n")
                     yield {"event": "token", "data": {"text": "\n\n"}}
 
+                # Execute all tool calls emitted in this round in order (supports parallel/multi-tool batches).
                 for tc in tool_calls:
                     tool_call_count += 1
                     tc_id = str(tc.get("id") or f"call_{tool_call_count}")
@@ -317,10 +344,15 @@ async def run_genie_turn(
                     if tool_res.structured is not None:
                         if fn_name in ("add_to_cart", "view_cart"):
                             latest_cart = tool_res.structured
+                            if fn_name == "add_to_cart":
+                                latest_preview = None
                             yield {"event": "cart", "data": latest_cart}
+                        elif fn_name == "preview_order":
+                            latest_preview = tool_res.structured
                         elif fn_name == "place_order":
                             latest_order = tool_res.structured
                             latest_cart = dict(_EMPTY_CART_EVENT)
+                            latest_preview = None
                             yield {"event": "order", "data": latest_order}
                             yield {"event": "cart", "data": latest_cart}
                         elif fn_name in ("track_order", "cancel_order"):
@@ -330,7 +362,6 @@ async def run_genie_turn(
                     if fn_name in ("search_restaurants", "get_menu"):
                         search_call_count += 1
                     if fn_name in ("search_restaurants", "get_menu", "add_to_cart", "preview_order"):
-                        # Compact older search/menu outputs once a newer lookup or cart step completes.
                         for old_idx in search_tool_msg_indices:
                             messages[old_idx]["content"] = "[earlier search summary compacted]"
                         search_tool_msg_indices.clear()
@@ -345,6 +376,10 @@ async def run_genie_turn(
                 "".join(reply_chunks).strip()
                 or "I reached the step limit for this turn. Please tell me how you'd like to continue."
             )
+            ref_suffix = _ensure_preview_ref_suffix(fallback_text, latest_preview)
+            if ref_suffix:
+                fallback_text += ref_suffix
+                yield {"event": "token", "data": {"text": ref_suffix}}
             yield {
                 "event": "done",
                 "data": {
@@ -354,37 +389,51 @@ async def run_genie_turn(
                     "usage": usage.to_dict(),
                     "cart": latest_cart,
                     "order": latest_order,
+                    "preview": latest_preview,
+                    "degraded": False,
                 },
             }
 
-    except Exception as exc:
-        # Let the LLM phrase any unexpected issue in simple words; never expose raw error text to the user.
-        recovered_reply = ""
-        if not isinstance(exc, TwiggyError) or exc.code != "LLM_UNAVAILABLE":
-            async for rec in _llm_friendly_recovery(
-                llm,
-                messages,
-                tools,
-                usage,
-                "An action could not be completed",
-            ):
-                if rec["event"] == "recovery_done":
-                    recovered_reply = rec["data"]["reply"]
-                else:
-                    yield rec
-        if not recovered_reply:
-            recovered_reply = (
-                "I'm having a quick hiccup checking that right now. Please try again in a moment."
+        except Exception:
+            # Every LLM provider failed or is in cooldown -> run Degraded No-LLM Mode over MCP.
+            retry_at = get_earliest_cooldown_retry()
+            degraded = await run_degraded_mcp_turn(
+                mcp_client,
+                message=message,
+                retry_at=retry_at,
             )
-            yield {"event": "token", "data": {"text": recovered_reply}}
-        yield {
-            "event": "done",
-            "data": {
-                "session_id": session_id,
-                "reply": ("".join(reply_chunks) + recovered_reply).strip(),
-                "tool_calls": tool_call_count,
-                "usage": usage.to_dict(),
-                "cart": latest_cart,
-                "order": latest_order,
-            },
-        }
+            for tc in degraded["tool_calls"]:
+                tool_call_count += 1
+                yield {"event": "tool_call", "data": tc}
+            for tr in degraded["tool_results"]:
+                yield {"event": "tool_result", "data": tr}
+            if degraded["cart"] is not None:
+                latest_cart = degraded["cart"]
+                yield {"event": "cart", "data": latest_cart}
+            if degraded["order"] is not None:
+                latest_order = degraded["order"]
+                yield {"event": "order", "data": latest_order}
+
+            yield {
+                "event": "degraded",
+                "data": {
+                    "banner": degraded["banner"],
+                    "retry_message": degraded["retry_message"],
+                    "restaurants": degraded["restaurants"],
+                    "requested_qty": degraded["requested_qty"],
+                },
+            }
+            yield {"event": "token", "data": {"text": degraded["reply"]}}
+            yield {
+                "event": "done",
+                "data": {
+                    "session_id": session_id,
+                    "reply": degraded["reply"],
+                    "tool_calls": tool_call_count,
+                    "usage": usage.to_dict(),
+                    "cart": latest_cart,
+                    "order": latest_order,
+                    "preview": latest_preview,
+                    "degraded": True,
+                },
+            }

@@ -12,8 +12,10 @@ How this works / why:
 
 import asyncio
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import time
 from typing import Any
 from urllib.parse import urlparse
@@ -23,12 +25,19 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 import httpx2
 from sqlalchemy.orm import Session
 
+from twiggy.agent.llm import get_active_cooldowns, resolve_llm_providers
 from twiggy.agent.loop import run_genie_turn
+from twiggy.agent.mcp_client import TwiggyMCPClient
 from twiggy.config import get_settings
 import twiggy.db as db_mod
 from twiggy.errors import UNAUTHORIZED, VALIDATION_ERROR, TwiggyError
 from twiggy.mcp_server import create_mcp_http_app
-from twiggy.models import User
+from twiggy.models import Confirmation, User
+from twiggy.policy.confirmation import (
+    compute_cart_hash,
+    get_usable_confirmation,
+    normalize_utc,
+)
 from twiggy.schemas import (
     CartView,
     ChatHistoryMessage,
@@ -39,11 +48,14 @@ from twiggy.schemas import (
     EvalTokenRequest,
     EvalTokenResponse,
     HealthResponse,
+    LLMProviderStatus,
+    LLMStatusResponse,
     LoginRequest,
     OrderPreviewOutput,
     OrderView,
     PlaceOrderRequest,
     ProfileUpdateRequest,
+    QuickActionRequest,
     RestaurantMenuOutput,
     SearchRestaurantsOutput,
     SetCartItemRequest,
@@ -68,7 +80,7 @@ from twiggy.services.auth import (
     update_user_profile,
     verify_session_token,
 )
-from twiggy.services.cart import clear_cart, set_cart_item, view_cart
+from twiggy.services.cart import clear_cart, load_user_cart, set_cart_item, view_cart
 from twiggy.services.catalog import get_menu, search_restaurants
 from twiggy.services.chat import (
     append_chat_turn,
@@ -690,43 +702,78 @@ def _resolve_chat_mcp_target(request: Request) -> tuple[str, Any | None]:
     return mcp_url, None
 
 
+_UUID_RE = re.compile(
+    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+    re.IGNORECASE,
+)
+
+
+def _attach_mcp_cookie(
+    request: Request,
+    response: Response,
+    cookie_to_set: str | None,
+) -> None:
+    """Persist the per-session web MCP bearer cookie when newly minted."""
+    if cookie_to_set is None:
+        return
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    response.set_cookie(
+        key=MCP_SESSION_COOKIE_NAME,
+        value=cookie_to_set,
+        httponly=True,
+        samesite="lax",
+        secure=(proto == "https"),
+        max_age=60 * 60 * 24 * 7,
+        path="/",
+    )
+
+
+def _resolve_web_mcp_auth(
+    request: Request,
+    db: Session,
+) -> tuple[User, str, str | None]:
+    """Authenticate caller via Bearer/cookie and mint/reuse a web MCP bearer token."""
+    auth_header = request.headers.get("authorization", "")
+    session_cookie = request.cookies.get(SESSION_COOKIE_NAME)
+    mcp_cookie = request.cookies.get(MCP_SESSION_COOKIE_NAME)
+
+    user: User | None = None
+    raw_bearer: str | None = None
+    cookie_to_set: str | None = None
+
+    if auth_header.lower().startswith("bearer "):
+        candidate = auth_header[7:].strip()
+        user = authenticate_bearer_token(db, candidate)
+        if user is None:
+            raise TwiggyError(UNAUTHORIZED, "Invalid or revoked bearer token.", 401)
+        raw_bearer = candidate
+    else:
+        uid = verify_session_token(session_cookie)
+        if uid is not None:
+            user = get_user_by_id(db, uid)
+
+    if user is None:
+        raise TwiggyError(UNAUTHORIZED, "Authentication required.", 401)
+
+    if raw_bearer is None:
+        if mcp_cookie:
+            cookie_user = authenticate_bearer_token(db, mcp_cookie)
+            if cookie_user is not None and cookie_user.id == user.id:
+                raw_bearer = mcp_cookie
+        if raw_bearer is None:
+            raw_bearer, _ = issue_api_token(db, user.id, label="web-genie")
+            cookie_to_set = raw_bearer
+
+    return user, raw_bearer, cookie_to_set
+
+
 def _resolve_chat_context(
     request: Request,
     payload: ChatRequest,
 ) -> tuple[dict[str, Any], str, str | None, str, list[dict[str, str]]]:
     """Authenticate caller, mint/reuse web MCP bearer token, and load chat history."""
-    auth_header = request.headers.get("authorization", "")
-    session_cookie = request.cookies.get(SESSION_COOKIE_NAME)
-    mcp_cookie = request.cookies.get(MCP_SESSION_COOKIE_NAME)
-
     with db_mod.session_scope() as db:
-        user: User | None = None
-        raw_bearer: str | None = None
-        cookie_to_set: str | None = None
-
-        if auth_header.lower().startswith("bearer "):
-            candidate = auth_header[7:].strip()
-            user = authenticate_bearer_token(db, candidate)
-            if user is None:
-                raise TwiggyError(UNAUTHORIZED, "Invalid or revoked bearer token.", 401)
-            raw_bearer = candidate
-        else:
-            uid = verify_session_token(session_cookie)
-            if uid is not None:
-                user = get_user_by_id(db, uid)
-
-        if user is None:
-            raise TwiggyError(UNAUTHORIZED, "Authentication required.", 401)
-
-        if raw_bearer is None:
-            if mcp_cookie:
-                cookie_user = authenticate_bearer_token(db, mcp_cookie)
-                if cookie_user is not None and cookie_user.id == user.id:
-                    raw_bearer = mcp_cookie
-            if raw_bearer is None:
-                raw_bearer, _ = issue_api_token(db, user.id, label="web-genie")
-                cookie_to_set = raw_bearer
-
+        user, raw_bearer, cookie_to_set = _resolve_web_mcp_auth(request, db)
         chat_session = get_or_create_chat_session(db, user.id, payload.session_id)
         if payload.history is not None:
             history = [
@@ -751,6 +798,397 @@ def _resolve_chat_context(
             "context": context_hint,
         }
         return user_snapshot, raw_bearer, cookie_to_set, chat_session.id, history
+
+
+def _validate_preview_for_quick_place(
+    db: Session,
+    *,
+    user_id: str,
+    messages: list[dict[str, str]],
+    explicit_conf_id: str | None,
+) -> tuple[Confirmation | None, bool, str]:
+    """Verify the previous assistant turn was an active preview for the current cart."""
+    if not messages or messages[-1].get("role") != "assistant":
+        return None, False, "Please preview your order first before placing it."
+
+    last_text = str(messages[-1].get("content") or "")
+    last_lower = last_text.lower()
+    match = _UUID_RE.search(last_text)
+    if match is None:
+        return None, False, "Please preview your order first before placing it."
+
+    conf_id = match.group(0)
+    if explicit_conf_id and explicit_conf_id.strip() != conf_id:
+        return None, False, "Your order preview changed. Please preview your order again."
+
+    # Verify the previous assistant message genuinely looks like an order preview.
+    preview_signals = ("preview", "ref:", "confirmation", "total", "place your order", "confirm")
+    if not any(sig in last_lower for sig in preview_signals):
+        return None, False, "Please preview your order first before placing it."
+
+    try:
+        conf = get_usable_confirmation(db, user_id=user_id, confirmation_id=conf_id)
+    except TwiggyError as exc:
+        return None, False, f"{exc.message} Please preview your order again."
+
+    cart = load_user_cart(db, user_id)
+    if cart is None or not cart.items:
+        return None, False, "Your cart is empty. Add items and preview your order first."
+
+    sorted_items = sorted(cart.items, key=lambda item: item.dish_id)
+    current_hash = compute_cart_hash(user_id, sorted_items[0].dish.restaurant_id, sorted_items)
+    if conf.cart_hash != current_hash:
+        return None, False, "Your cart changed after the last preview. Please preview your order again."
+
+    threshold = get_settings().high_value_threshold
+    user_was_asked_hv = any(
+        marker in last_lower
+        for marker in ("2000", "2,000", "high-value", "high value", "acknowledge")
+    )
+    return conf, (bool(conf.requires_high_value_ack or conf.total > threshold) and user_was_asked_hv), ""
+
+
+@app.get("/api/llm/status", response_model=LLMStatusResponse)
+def get_llm_status(db: Session = Depends(db_mod.get_db)) -> LLMStatusResponse:
+    """Report live LLM provider configuration and DB cooldown status (zero secrets)."""
+    now_utc = datetime.now(timezone.utc)
+    providers_cfg = resolve_llm_providers(include_unconfigured=True)
+    active_cooldowns = get_active_cooldowns(db, now=now_utc)
+
+    items: list[LLMProviderStatus] = []
+    available_count = 0
+    configured_count = 0
+    cooldown_times: list[datetime] = []
+
+    for cfg in providers_cfg:
+        if not cfg.api_key:
+            items.append(
+                LLMProviderStatus(
+                    name=cfg.name,
+                    model=cfg.model,
+                    base_url=cfg.base_url,
+                    configured=False,
+                    status="unconfigured",
+                    cooling_down_until=None,
+                    reason=None,
+                )
+            )
+            continue
+
+        configured_count += 1
+        cd = active_cooldowns.get(cfg.name)
+        if cd is not None:
+            until_utc = normalize_utc(cd.cooldown_until)
+            cooldown_times.append(until_utc)
+            items.append(
+                LLMProviderStatus(
+                    name=cfg.name,
+                    model=cfg.model,
+                    base_url=cfg.base_url,
+                    configured=True,
+                    status="cooling_down",
+                    cooling_down_until=until_utc,
+                    reason=cd.reason or None,
+                )
+            )
+        else:
+            available_count += 1
+            items.append(
+                LLMProviderStatus(
+                    name=cfg.name,
+                    model=cfg.model,
+                    base_url=cfg.base_url,
+                    configured=True,
+                    status="available",
+                    cooling_down_until=None,
+                    reason=None,
+                )
+            )
+
+    degraded_mode = available_count == 0
+    next_available = min(cooldown_times) if (degraded_mode and cooldown_times) else None
+    return LLMStatusResponse(
+        degraded_mode=degraded_mode,
+        available_count=available_count,
+        configured_count=configured_count,
+        next_available_at=next_available,
+        providers=items,
+    )
+
+
+@app.post("/api/ui/mcp-action")
+async def run_ui_mcp_action(
+    payload: QuickActionRequest,
+    request: Request,
+) -> JSONResponse:
+    """Execute UI chips and degraded-mode buttons directly via `/mcp` with ZERO LLM calls."""
+    with db_mod.session_scope() as db:
+        user, bearer_token, cookie_to_set = _resolve_web_mcp_auth(request, db)
+        user_id = user.id
+        chat_session = get_or_create_chat_session(db, user_id, payload.session_id)
+        session_id = chat_session.id
+        messages = list(chat_session.messages or [])
+
+        place_conf: Confirmation | None = None
+        can_ack_hv = False
+        place_block_reason = ""
+        if payload.action == "place_order":
+            place_conf, can_ack_hv, place_block_reason = _validate_preview_for_quick_place(
+                db,
+                user_id=user_id,
+                messages=messages,
+                explicit_conf_id=payload.confirmation_id,
+            )
+
+    mcp_url, httpx_factory = _resolve_chat_mcp_target(request)
+    tool_calls: list[dict[str, Any]] = []
+    tool_results: list[dict[str, Any]] = []
+    cart_data: dict[str, Any] | None = None
+    order_data: dict[str, Any] | None = None
+    preview_data: dict[str, Any] | None = None
+    menu_data: dict[str, Any] | None = None
+    requires_high_value_ack = False
+    ok = True
+    reply = ""
+    user_turn_label = ""
+    should_record_turn = True
+
+    if payload.action == "place_order":
+        user_turn_label = "Yes, place order"
+        if place_conf is None:
+            ok = False
+            reply = place_block_reason
+            should_record_turn = False
+        else:
+            threshold = get_settings().high_value_threshold
+            needs_hv = bool(place_conf.requires_high_value_ack or place_conf.total > threshold)
+            if needs_hv and not can_ack_hv:
+                ok = False
+                requires_high_value_ack = True
+                reply = (
+                    f"Order preview (`Ref: {place_conf.id}`) totals ₹{place_conf.total}, "
+                    f"which exceeds ₹{threshold} (high-value threshold). Please confirm explicitly to place it."
+                )
+                with db_mod.session_scope() as save_db:
+                    append_chat_turn(
+                        save_db,
+                        session_id=session_id,
+                        user_id=user_id,
+                        user_message=user_turn_label,
+                        assistant_message=reply,
+                    )
+                resp = JSONResponse(
+                    content={
+                        "ok": False,
+                        "action": payload.action,
+                        "session_id": session_id,
+                        "reply": reply,
+                        "requires_high_value_ack": True,
+                        "confirmation_id": place_conf.id,
+                        "tool_calls": [],
+                        "tool_results": [],
+                    }
+                )
+                _attach_mcp_cookie(request, resp, cookie_to_set)
+                return resp
+
+            args: dict[str, Any] = {"confirmation_id": place_conf.id}
+            if needs_hv and can_ack_hv:
+                args["acknowledge_high_value"] = True
+            async with TwiggyMCPClient(
+                bearer_token=bearer_token,
+                mcp_url=mcp_url,
+                httpx_client_factory=httpx_factory,
+            ) as mcp_client:
+                tc_id = "ui_place_1"
+                tool_calls.append({"id": tc_id, "name": "place_order", "arguments": args})
+                res = await mcp_client.call_tool("place_order", args)
+                tool_results.append(
+                    {
+                        "id": tc_id,
+                        "name": "place_order",
+                        "summary": res.text,
+                        "is_error": res.is_error,
+                        "latency_ms": res.latency_ms,
+                    }
+                )
+                ok = not res.is_error
+                reply = res.text
+                if ok and res.structured is not None:
+                    order_data = res.structured
+                    cart_data = {
+                        "items": [],
+                        "item_count": 0,
+                        "subtotal": 0,
+                        "delivery_fee": 0,
+                        "total": 0,
+                        "eta_minutes": 0,
+                        "warnings": [],
+                    }
+
+    elif payload.action == "view_cart":
+        user_turn_label = "View cart"
+        async with TwiggyMCPClient(
+            bearer_token=bearer_token,
+            mcp_url=mcp_url,
+            httpx_client_factory=httpx_factory,
+        ) as mcp_client:
+            tc_id = "ui_cart_1"
+            tool_calls.append({"id": tc_id, "name": "view_cart", "arguments": {}})
+            res = await mcp_client.call_tool("view_cart", {})
+            tool_results.append(
+                {
+                    "id": tc_id,
+                    "name": "view_cart",
+                    "summary": res.text,
+                    "is_error": res.is_error,
+                    "latency_ms": res.latency_ms,
+                }
+            )
+            ok = not res.is_error
+            reply = res.text
+            if ok and res.structured is not None:
+                cart_data = res.structured
+
+    elif payload.action == "track_order":
+        user_turn_label = "Track order"
+        async with TwiggyMCPClient(
+            bearer_token=bearer_token,
+            mcp_url=mcp_url,
+            httpx_client_factory=httpx_factory,
+        ) as mcp_client:
+            tc_id = "ui_track_1"
+            tool_calls.append({"id": tc_id, "name": "track_order", "arguments": {}})
+            res = await mcp_client.call_tool("track_order", {})
+            tool_results.append(
+                {
+                    "id": tc_id,
+                    "name": "track_order",
+                    "summary": res.text,
+                    "is_error": res.is_error,
+                    "latency_ms": res.latency_ms,
+                }
+            )
+            ok = not res.is_error
+            reply = res.text
+            if ok and res.structured is not None:
+                order_data = res.structured
+
+    elif payload.action == "get_menu":
+        if not payload.restaurant_id:
+            raise TwiggyError(VALIDATION_ERROR, "restaurant_id is required.", status_code=400)
+        should_record_turn = False
+        async with TwiggyMCPClient(
+            bearer_token=bearer_token,
+            mcp_url=mcp_url,
+            httpx_client_factory=httpx_factory,
+        ) as mcp_client:
+            args = {"restaurant_id": payload.restaurant_id}
+            tc_id = "ui_menu_1"
+            tool_calls.append({"id": tc_id, "name": "get_menu", "arguments": args})
+            res = await mcp_client.call_tool("get_menu", args)
+            tool_results.append(
+                {
+                    "id": tc_id,
+                    "name": "get_menu",
+                    "summary": res.text,
+                    "is_error": res.is_error,
+                    "latency_ms": res.latency_ms,
+                }
+            )
+            ok = not res.is_error
+            reply = res.text
+            if ok and res.structured is not None:
+                menu_data = res.structured
+
+    elif payload.action == "add_and_preview":
+        if not payload.dish_id:
+            raise TwiggyError(VALIDATION_ERROR, "dish_id is required.", status_code=400)
+        user_turn_label = f"Add {payload.quantity}× item {payload.dish_id} and preview order"
+        async with TwiggyMCPClient(
+            bearer_token=bearer_token,
+            mcp_url=mcp_url,
+            httpx_client_factory=httpx_factory,
+        ) as mcp_client:
+            add_args = {"dish_id": payload.dish_id, "quantity": payload.quantity}
+            tool_calls.append({"id": "ui_add_1", "name": "add_to_cart", "arguments": add_args})
+            add_res = await mcp_client.call_tool("add_to_cart", add_args)
+            tool_results.append(
+                {
+                    "id": "ui_add_1",
+                    "name": "add_to_cart",
+                    "summary": add_res.text,
+                    "is_error": add_res.is_error,
+                    "latency_ms": add_res.latency_ms,
+                }
+            )
+            if add_res.is_error:
+                ok = False
+                reply = add_res.text
+                should_record_turn = False
+            else:
+                cart_data = add_res.structured
+                tool_calls.append({"id": "ui_prev_2", "name": "preview_order", "arguments": {}})
+                prev_res = await mcp_client.call_tool("preview_order", {})
+                tool_results.append(
+                    {
+                        "id": "ui_prev_2",
+                        "name": "preview_order",
+                        "summary": prev_res.text,
+                        "is_error": prev_res.is_error,
+                        "latency_ms": prev_res.latency_ms,
+                    }
+                )
+                ok = not prev_res.is_error
+                if ok and prev_res.structured is not None:
+                    preview_data = prev_res.structured
+                    conf_id = preview_data.get("confirmation_id", "")
+                    total = preview_data.get("total", 0)
+                    eta = preview_data.get("eta_minutes", 0)
+                    items_txt = ", ".join(
+                        f"{it['quantity']}× {it.get('name') or it.get('dish_name', '')} (₹{it['line_total']})"
+                        for it in (preview_data.get("items") or [])
+                    )
+                    warn_list = list(preview_data.get("warnings") or [])
+                    if preview_data.get("requires_high_value_ack"):
+                        requires_high_value_ack = True
+                    warn_line = f"\nWarnings: {'; '.join(warn_list)}" if warn_list else ""
+                    reply = (
+                        f"Order preview from **{preview_data.get('restaurant_name', '')}**: "
+                        f"{items_txt}. Subtotal ₹{preview_data.get('subtotal', 0)} + delivery ₹{preview_data.get('delivery_fee', 0)} = "
+                        f"**₹{total}** (ETA {eta} min).{warn_line}\n"
+                        f"Click **Yes, place order** when you want to place it. `Ref: {conf_id}`"
+                    )
+                else:
+                    reply = prev_res.text
+
+    if should_record_turn and reply:
+        with db_mod.session_scope() as save_db:
+            append_chat_turn(
+                save_db,
+                session_id=session_id,
+                user_id=user_id,
+                user_message=user_turn_label or payload.action,
+                assistant_message=reply,
+            )
+
+    resp = JSONResponse(
+        content={
+            "ok": ok,
+            "action": payload.action,
+            "session_id": session_id,
+            "reply": reply,
+            "requires_high_value_ack": requires_high_value_ack,
+            "tool_calls": tool_calls,
+            "tool_results": tool_results,
+            "cart": cart_data,
+            "order": order_data,
+            "preview": preview_data,
+            "menu": menu_data,
+        }
+    )
+    _attach_mcp_cookie(request, resp, cookie_to_set)
+    return resp
 
 
 @app.get("/api/chat/session/{session_id}", response_model=ChatSessionResponse)
@@ -822,17 +1260,7 @@ async def chat_with_genie(
             "X-Accel-Buffering": "no",
         },
     )
-    if cookie_to_set is not None:
-        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-        response.set_cookie(
-            key=MCP_SESSION_COOKIE_NAME,
-            value=cookie_to_set,
-            httponly=True,
-            samesite="lax",
-            secure=(proto == "https"),
-            max_age=60 * 60 * 24 * 7,
-            path="/",
-        )
+    _attach_mcp_cookie(request, response, cookie_to_set)
     return response
 
 

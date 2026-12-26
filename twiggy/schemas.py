@@ -406,3 +406,37 @@ class SuggestionsResponse(BaseModel):
     weather: WeatherSnapshot
     headline: str
     suggestions: list[SuggestedDishItem]
+
+
+class LLMProviderStatus(BaseModel):
+    """Public status of one configured or optional LLM provider (never includes keys)."""
+
+    name: str
+    model: str
+    base_url: str
+    configured: bool
+    status: Literal["available", "cooling_down", "unconfigured"]
+    cooling_down_until: datetime | None = None
+    reason: str | None = None
+
+
+class LLMStatusResponse(BaseModel):
+    """Response for GET /api/llm/status."""
+
+    degraded_mode: bool
+    available_count: int
+    configured_count: int
+    next_available_at: datetime | None = None
+    providers: list[LLMProviderStatus]
+
+
+class QuickActionRequest(BaseModel):
+    """Body for zero-LLM UI MCP actions (`View cart`, `Track order`, `Yes, place order`, etc.)."""
+
+    action: Literal["view_cart", "track_order", "place_order", "get_menu", "add_and_preview"]
+    session_id: str | None = None
+    confirmation_id: str | None = None
+    acknowledge_high_value: bool = False
+    restaurant_id: str | None = None
+    dish_id: str | None = None
+    quantity: int = Field(default=1, ge=1, le=10)

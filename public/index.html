@@ -22,6 +22,10 @@
           <span id="health-dot" class="h-2 w-2 rounded-full bg-slate-400"></span>
           <span id="health-text">Checking DB...</span>
         </span>
+        <span id="llm-status-badge" title="Live LLM provider chain status" class="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+          <span id="llm-status-dot" class="h-2 w-2 rounded-full bg-slate-400"></span>
+          <span id="llm-status-text">Checking AI...</span>
+        </span>
         <button id="logout-btn" type="button" class="hidden rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
           Log out
         </button>
@@ -227,13 +231,13 @@
           <button type="button" data-prompt="Order something spicy under ₹300 arriving in 30 minutes" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
             Spicy under &#8377;300
           </button>
-          <button type="button" data-prompt="Show my current cart" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
+          <button type="button" data-action="view_cart" title="Direct /mcp lookup (0 LLM calls)" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
             View cart
           </button>
-          <button type="button" data-prompt="Yes, please place the order" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
+          <button type="button" data-action="place_order" title="Confirm preview via /mcp (0 LLM calls)" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
             Yes, place order
           </button>
-          <button type="button" data-prompt="Track my latest order" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
+          <button type="button" data-action="track_order" title="Direct /mcp tracking (0 LLM calls)" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
             Track order
           </button>
           <button type="button" data-prompt="Bhai kuch teekha veg ₹350 ke andar bhejo" class="quick-prompt rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-orange-300 hover:text-orange-700">
@@ -348,6 +352,40 @@
       } catch {
         $("health-dot").className = "h-2 w-2 rounded-full bg-rose-500";
         $("health-text").textContent = "Offline";
+      }
+    }
+
+    async function refreshLLMStatus() {
+      const badge = $("llm-status-badge");
+      const dot = $("llm-status-dot");
+      const label = $("llm-status-text");
+      try {
+        const data = await apiJson("/api/llm/status");
+        const summary = (data.providers || [])
+          .filter((p) => p.configured)
+          .map((p) => `${p.name} (${p.model}): ${p.status}`)
+          .join("\n");
+        badge.title = summary || "No LLM providers configured (basic mode ready)";
+
+        if (!data.degraded_mode) {
+          dot.className = "h-2 w-2 rounded-full bg-emerald-500";
+          label.textContent = `AI Ready (${data.available_count}/${data.configured_count})`;
+          badge.className = "inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700";
+        } else {
+          dot.className = "h-2 w-2 rounded-full bg-amber-500";
+          let retrySuffix = "";
+          if (data.next_available_at) {
+            const dt = new Date(data.next_available_at);
+            if (!Number.isNaN(dt.getTime())) {
+              retrySuffix = ` • retry ${dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+            }
+          }
+          label.textContent = `Basic Mode${retrySuffix}`;
+          badge.className = "inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800";
+        }
+      } catch {
+        dot.className = "h-2 w-2 rounded-full bg-slate-400";
+        label.textContent = "AI Status ?";
       }
     }
 
@@ -902,6 +940,177 @@
       return remainder;
     }
 
+    function renderDegradedResultsCard(assistantUi, payload) {
+      const bannerBox = el(
+        "div",
+        "max-w-[92%] rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 space-y-0.5",
+      );
+      bannerBox.appendChild(el("p", "font-semibold", payload.banner || "AI is temporarily rate-limited; basic mode active"));
+      if (payload.retry_message) {
+        bannerBox.appendChild(el("p", "text-amber-800", payload.retry_message));
+      }
+      assistantUi.wrapper.insertBefore(bannerBox, assistantUi.bubble);
+
+      const restaurants = payload.restaurants || [];
+      if (!restaurants.length) return;
+
+      const qty = Math.max(1, Number(payload.requested_qty || 1));
+      const card = el("div", "max-w-[92%] w-full rounded-xl border border-slate-200 bg-white p-2.5 space-y-2");
+      card.appendChild(el("p", "text-[11px] font-semibold uppercase tracking-wide text-slate-500", "Basic Mode Quick Actions (/mcp direct)"));
+
+      for (const rest of restaurants) {
+        const row = el("div", "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-2 text-xs");
+        const topDish = (rest.best_matching_dishes || [])[0] || null;
+        const info = el("div", "min-w-0 flex-1");
+        info.appendChild(el("p", "truncate font-semibold text-slate-900", `${rest.name} (${rest.eta_minutes}m • ${rest.cuisine})`));
+        if (topDish) {
+          info.appendChild(el("p", "truncate text-[11px] text-slate-600", `${topDish.name} — ₹${topDish.price}`));
+        }
+        const actions = el("div", "flex shrink-0 items-center gap-1.5");
+        const menuBtn = el("button", "rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100", "Open menu");
+        menuBtn.type = "button";
+        menuBtn.onclick = () => runQuickMcpAction("get_menu", {
+          restaurant_id: rest.id,
+          restaurant_name: rest.name,
+          requestedQty: qty,
+        });
+        actions.appendChild(menuBtn);
+
+        if (topDish) {
+          const addBtn = el("button", "rounded bg-orange-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-orange-700", qty > 1 ? `Add ${qty}× & preview` : "Add & preview");
+          addBtn.type = "button";
+          addBtn.onclick = () => runQuickMcpAction("add_and_preview", {
+            dish_id: topDish.id,
+            quantity: qty,
+            label: `Add ${qty}× ${topDish.name} from ${rest.name} and preview`,
+          });
+          actions.appendChild(addBtn);
+        }
+        row.append(info, actions);
+        card.appendChild(row);
+      }
+
+      assistantUi.wrapper.appendChild(card);
+      $("chat-feed").scrollTop = $("chat-feed").scrollHeight;
+    }
+
+    function renderDegradedMenuCard(assistantUi, menu, requestedQty = 1) {
+      const card = el("div", "max-w-[92%] w-full rounded-xl border border-slate-200 bg-white p-2.5 space-y-2");
+      const header = el("div", "flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5");
+      header.appendChild(el("span", "text-xs font-semibold text-slate-900", `${menu.restaurant_name} Menu`));
+      header.appendChild(el("span", "text-[11px] text-slate-500", `${menu.is_open ? "OPEN" : "CLOSED"}`));
+      card.appendChild(header);
+
+      const qty = Math.max(1, Number(requestedQty || 1));
+      const dishes = (menu.dishes || []).slice(0, 12);
+      for (const dish of dishes) {
+        const row = el("div", "flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-xs");
+        const left = el("div", "min-w-0 flex-1");
+        left.appendChild(el("p", "truncate font-medium text-slate-900", `${dish.name} — ₹${dish.price}`));
+        if (!dish.eligible && dish.reason) {
+          left.appendChild(el("p", "truncate text-[11px] text-rose-600", dish.reason));
+        }
+        row.appendChild(left);
+
+        if (dish.eligible && menu.is_open) {
+          const addBtn = el("button", "shrink-0 rounded bg-orange-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-orange-700", qty > 1 ? `Add ${qty}× & preview` : "Add & preview");
+          addBtn.type = "button";
+          addBtn.onclick = () => runQuickMcpAction("add_and_preview", {
+            dish_id: dish.id,
+            quantity: qty,
+            label: `Add ${qty}× ${dish.name} and preview`,
+          });
+          row.appendChild(addBtn);
+        } else {
+          row.appendChild(el("span", "shrink-0 text-[11px] text-slate-400", "Blocked"));
+        }
+        card.appendChild(row);
+      }
+
+      assistantUi.wrapper.appendChild(card);
+      $("chat-feed").scrollTop = $("chat-feed").scrollHeight;
+    }
+
+    async function runQuickMcpAction(action, extra = {}) {
+      if (!state.user || state.streaming) return;
+
+      state.streaming = true;
+      $("send-btn").disabled = true;
+      $("chat-status").textContent = "Running directly via /mcp (0 LLM calls)...";
+
+      const defaultLabels = {
+        view_cart: "View cart",
+        track_order: "Track order",
+        place_order: "Yes, place order",
+        get_menu: `Open menu (${extra.restaurant_name || extra.restaurant_id || ""})`,
+        add_and_preview: extra.label || "Add dish & preview order",
+      };
+      if (action !== "get_menu") {
+        appendChatMessage("user", extra.label || defaultLabels[action] || action);
+      }
+      const assistantUi = appendChatMessage("assistant", "...");
+
+      try {
+        const body = {
+          action,
+          session_id: state.sessionId,
+        };
+        if (extra.confirmation_id) body.confirmation_id = extra.confirmation_id;
+        if (extra.acknowledge_high_value) body.acknowledge_high_value = true;
+        if (extra.restaurant_id) body.restaurant_id = extra.restaurant_id;
+        if (extra.dish_id) body.dish_id = extra.dish_id;
+        if (extra.quantity) body.quantity = extra.quantity;
+
+        const data = await apiJson("/api/ui/mcp-action", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+        if (data.session_id) {
+          state.sessionId = data.session_id;
+          sessionStorage.setItem("twiggy_chat_session_id", state.sessionId);
+        }
+        for (const tc of data.tool_calls || []) {
+          addOrUpdateToolTrace(assistantUi, "tool_call", tc);
+        }
+        for (const tr of data.tool_results || []) {
+          addOrUpdateToolTrace(assistantUi, "tool_result", tr);
+        }
+        renderFormattedText(assistantUi.bubble, data.reply || "Done.");
+
+        if (data.requires_high_value_ack && data.confirmation_id) {
+          const confirmBtn = el("button", "rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700", "Confirm high-value order");
+          confirmBtn.type = "button";
+          confirmBtn.onclick = () => runQuickMcpAction("place_order", {
+            confirmation_id: data.confirmation_id,
+            acknowledge_high_value: true,
+            label: "Yes, confirm high-value order",
+          });
+          assistantUi.wrapper.appendChild(confirmBtn);
+        }
+        if (action === "get_menu" && data.menu) {
+          renderDegradedMenuCard(assistantUi, data.menu, extra.requestedQty || 1);
+        }
+        if (data.cart) renderCart(data.cart);
+        if (data.order || (action === "place_order" && data.ok)) {
+          refreshCart();
+          refreshOrders();
+          refreshPreferences();
+        }
+        $("chat-status").textContent = "Completed via /mcp (0 LLM calls).";
+      } catch (err) {
+        renderFormattedText(
+          assistantUi.bubble,
+          err.message || "Could not complete that action right now. Please try again.",
+        );
+        $("chat-status").textContent = "";
+      } finally {
+        state.streaming = false;
+        $("send-btn").disabled = false;
+        refreshLLMStatus();
+        $("chat-feed").scrollTop = $("chat-feed").scrollHeight;
+      }
+    }
+
     async function sendChatMessage(rawText) {
       const text = rawText.trim();
       if (!text || !state.user || state.streaming) return;
@@ -917,6 +1126,7 @@
 
       state.abortController = new AbortController();
       let receivedFirstToken = false;
+      let usedDegradedMode = false;
 
       try {
         const res = await fetch("/api/chat", {
@@ -942,6 +1152,9 @@
             sessionStorage.setItem("twiggy_chat_session_id", state.sessionId);
           } else if (eventName === "tool_call" || eventName === "tool_result") {
             addOrUpdateToolTrace(assistantUi, eventName, payload);
+          } else if (eventName === "degraded") {
+            usedDegradedMode = true;
+            renderDegradedResultsCard(assistantUi, payload);
           } else if (eventName === "token") {
             if (!receivedFirstToken) {
               assistantUi.rawText = "";
@@ -962,7 +1175,9 @@
             if (payload.cart) renderCart(payload.cart);
             if (payload.order) refreshOrders();
             refreshPreferences();
-            $("chat-status").textContent = "";
+            $("chat-status").textContent = (usedDegradedMode || payload.degraded)
+              ? "Basic mode active (direct /mcp • 0 LLM calls)"
+              : "";
           } else if (eventName === "error") {
             renderFormattedText(
               assistantUi.bubble,
@@ -994,6 +1209,7 @@
         state.streaming = false;
         state.abortController = null;
         $("send-btn").disabled = false;
+        refreshLLMStatus();
         $("chat-input").focus();
       }
     }
@@ -1134,12 +1350,18 @@
 
     document.querySelectorAll(".quick-prompt").forEach((btn) => {
       btn.addEventListener("click", () => {
-        sendChatMessage(btn.dataset.prompt || "");
+        const action = btn.dataset.action;
+        if (action) {
+          runQuickMcpAction(action);
+        } else {
+          sendChatMessage(btn.dataset.prompt || "");
+        }
       });
     });
 
     $("mcp-endpoint-url").textContent = `${window.location.origin}/mcp`;
     checkHealth();
+    refreshLLMStatus();
     loadSession();
   </script>
 </body>
