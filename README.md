@@ -8,6 +8,7 @@ AI-powered food ordering commerce API, remote Streamable HTTP MCP server (`/mcp`
 - **Architecture & Walkthrough Notes:** [`ARCHITECTURE.md`](ARCHITECTURE.md)
 - **Dataset & Schema Notes:** [`docs/DATASET.md`](docs/DATASET.md)
 - **Evaluation Failure Log:** [`docs/EVAL_LOG.md`](docs/EVAL_LOG.md)
+- **LLM Keys & Vercel Setup:** [`docs/LLM_KEYS_SETUP.md`](docs/LLM_KEYS_SETUP.md)
 
 ---
 
@@ -117,6 +118,26 @@ You can also mint/revoke personal long-lived MCP tokens from the **MCP Access To
 
 ---
 
+## LLM Resilience (`twiggy/agent/`)
+
+To keep live chat responsive even when Groq's free `100` requests/day per-model ceiling runs out:
+
+1. **Ordered Free Provider Chain (`LLM_PROVIDERS`)**:
+   - Default order: `GROQ,GROQ_2,GROQ_FAST,GROQ_2_FAST,GROQ_QWEN,GROQ_2_QWEN,OPENROUTER`.
+   - Prioritizes the `openai/gpt-oss-120b` family across Groq Account #1 and Account #2 first, followed by `openai/gpt-oss-20b` across both accounts, then `qwen/qwen3.8-27b` across both accounts, and `openrouter/free` strictly last. Keeping the same primary model family preserves system-prompt adherence and tool-calling stability while multiplying daily free quota.
+   - Any entry without `<NAME>_API_KEY` is skipped cleanly.
+2. **Failover & Shared Neon Cooldowns (`llm_cooldowns`)**:
+   - Each provider uses a `20s` HTTP timeout (`LLM_TIMEOUT_SECONDS`) and automatically fails over on HTTP `429`, `5xx`, timeouts, empty completions, or malformed/unknown tool calls.
+   - Short burst `429`s retry once briefly; daily-limit `429`s (`x-should-retry: false`, zero remaining requests, or large `retry-after`) write a `cooldown_until` timestamp to Postgres table `llm_cooldowns` so all serverless Vercel instances immediately skip the exhausted bucket.
+3. **Fewer LLM Calls & Zero-LLM UI Chips (`POST /api/ui/mcp-action`)**:
+   - `add_to_cart` returns the complete updated cart so Genie skips redundant `view_cart` turns; the loop supports multi/parallel tool-call batches and ensures `Ref: <confirmation_id>` is saved in history whenever `preview_order` succeeds.
+   - Quick chips **View cart**, **Track order**, and **Yes, place order** call `/mcp` directly with **0 LLM calls**. **Yes, place order** verifies that the immediately preceding assistant turn was an active preview with a matching cart hash (and explicit `> ₹2,000` user warning when `requires_high_value_ack` applies); otherwise it asks the user to preview first.
+4. **Degraded No-LLM Mode (`twiggy/agent/degraded.py`)**:
+   - When every configured provider fails or is in cooldown, Genie parses constraints deterministically (budget, diet, `no X` / `bina X` allergens, spice, ETA, quantity, cart/track) and calls `/mcp` `search_restaurants` directly, showing the `"AI is temporarily rate-limited; basic mode active"` banner, retry time, and interactive **Open menu** / **Add & preview** buttons. Orders are never placed automatically in degraded mode.
+5. **Diagnostics**: Check live availability at `GET /api/llm/status` (header badge in `public/index.html`) or run `uv run python scripts/check_llm_providers.py`. Setup details are in [`docs/LLM_KEYS_SETUP.md`](docs/LLM_KEYS_SETUP.md).
+
+---
+
 ## Local Setup
 
 Prerequisites: Python 3.12+ and [`uv`](https://docs.astral.sh/uv/).
@@ -135,7 +156,7 @@ uv run python -m twiggy.seed
 # 4. Run local API + UI + /mcp
 uv run uvicorn app:app --reload --port 8000
 
-# 5. Run unit & integration tests (offline SQLite, 38 tests)
+# 5. Run unit & integration tests (offline SQLite, 45 tests)
 uv run pytest
 ```
 
@@ -145,9 +166,13 @@ uv run pytest
 |---|---|---|
 | `DATABASE_URL` | `sqlite:///./twiggy_dev.db` | Neon Postgres pooled connection string (`postgresql+psycopg://...?sslmode=require`) |
 | `SESSION_SECRET` | `change-me-in-production` | HMAC-SHA256 key signing the HTTP-only `twiggy_session` cookie |
-| `GROQ_API_KEY` | *(required for Genie)* | Groq API key (OpenAI-compatible endpoint `https://api.groq.com/openai/v1`) |
-| `LLM_MODEL` | `openai/gpt-oss-120b` | Primary Groq free-tier model |
-| `LLM_FALLBACK_MODEL` | `openai/gpt-oss-20b` | Automatic fallback model on HTTP 429 / unavailability |
+| `LLM_PROVIDERS` | `GROQ,GROQ_2,GROQ_FAST,GROQ_2_FAST,GROQ_QWEN,GROQ_2_QWEN,OPENROUTER` | Ordered provider chain (`<NAME>_API_KEY`, `<NAME>_BASE_URL`, `<NAME>_MODEL` overrides) |
+| `GROQ_API_KEY` | *(required for AI mode)* | Primary Groq org API key (`GROQ`, `GROQ_FAST`, `GROQ_QWEN`) |
+| `GROQ_2_API_KEY` | *(optional)* | Secondary Groq org API key (`GROQ_2`, `GROQ_2_FAST`, `GROQ_2_QWEN`) |
+| `OPENROUTER_API_KEY` | *(optional)* | OpenRouter key for `openrouter/free` (used strictly last) |
+| `LLM_MODEL` | `openai/gpt-oss-120b` | Default primary model for `GROQ` |
+| `LLM_FALLBACK_MODEL` | `openai/gpt-oss-20b` | Default model for `GROQ_FAST` |
+| `LLM_TIMEOUT_SECONDS` | `20` | Per-provider HTTP request timeout in seconds |
 | `MCP_URL` | `http://localhost:8000/mcp` | Remote `/mcp` URL used by Genie (`https://twiggy-genie-aks.vercel.app/mcp` in prod) |
 | `SIM_SPEED` | `1.0` | Time multiplier for lazy order lifecycle simulation |
 | `HIGH_VALUE_THRESHOLD` | `2000` | Rupee threshold requiring explicit `acknowledge_high_value=true` |
