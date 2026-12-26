@@ -58,19 +58,23 @@ MAX_NOTES = 8
 MAX_RECENT_DISHES = 6
 
 _REMEMBER_RE = re.compile(
-    r"\b(?:remember(?:\s+that)?|note(?:\s+that)?|keep\s+in\s+mind(?:\s+that)?|from\s+now\s+on)\s*[:,]?\s*(.+)",
+    r"\b(?:remember(?:\s+that)?|note(?:\s+that)?|keep\s+in\s+mind(?:\s+that)?|from\s+now\s+on|yaad\s+rakh(?:na)?(?:\s+ki)?)\s*[:,]?\s*(.+)",
     re.IGNORECASE,
 )
 _DISLIKE_RE = re.compile(
-    r"\b(?:i\s+(?:really\s+)?(?:hate|dislike|avoid)|i\s+don't\s+like|i\s+do\s+not\s+like|no\s+more)\s+([a-z][a-z\s-]{1,28})",
+    r"\b(?:i\s+(?:really\s+)?(?:hate|dislike|avoid)|i\s+don't\s+like|i\s+do\s+not\s+like|no\s+more|mujhe\s+nahi\s+pasand)\s+([a-z][a-z\s-]{1,28})",
+    re.IGNORECASE,
+)
+_HINGLISH_DISLIKE_RE = re.compile(
+    r"\bmujhe\s+([a-z][a-z\s-]{1,24}?)\s+(?:nahi|bilkul\s+nahi)\s+pasand\b",
     re.IGNORECASE,
 )
 _MILD_PREF_RE = re.compile(
-    r"\b(?:prefer|like|want|keep\s+it|make\s+it|remember.*)\b.*\b(?:mild|not\s+spicy|less\s+spicy|low\s+spice)\b",
+    r"(?:\b(?:prefer|like|want|keep\s+it|make\s+it|remember.*)\b.*\b(?:mild|not\s+spicy|less\s+spicy|low\s+spice)\b)|(?:\b(?:kam\s+mirch|kam\s+teekha|halka\s+mirch|halka\s+khana)\b)",
     re.IGNORECASE,
 )
 _SPICY_PREF_RE = re.compile(
-    r"\b(?:i\s+(?:usually\s+|always\s+)?prefer|i\s+(?:really\s+)?love|remember.*)\b.*\b(?:spicy|extra\s+spicy)\b",
+    r"(?:\b(?:i\s+(?:usually\s+|always\s+)?prefer|i\s+(?:really\s+)?love|remember.*)\b.*\b(?:spicy|extra\s+spicy)\b)|(?:\b(?:zyada\s+teekha|teekha\s+pasand|mirchi\s+pasand)\b)",
     re.IGNORECASE,
 )
 _MEDIUM_PREF_RE = re.compile(
@@ -78,7 +82,7 @@ _MEDIUM_PREF_RE = re.compile(
     re.IGNORECASE,
 )
 _CUISINE_CUE_RE = re.compile(
-    r"\b(?:love|like|prefer|favorite(?:\s+cuisine)?(?:\s+is)?|enjoy|remember)\b",
+    r"\b(?:love|like|prefer|favorite(?:\s+cuisine)?(?:\s+is)?|enjoy|remember|pasand|yaad\s+rakh(?:na)?)\b",
     re.IGNORECASE,
 )
 
@@ -261,15 +265,16 @@ def learn_preferences_from_message(db: Session, user_id: str, message: str) -> b
     elif _SPICY_PREF_RE.search(text):
         new_spice = "spicy"
 
-    # 4. Disliked ingredients / items (soft preference, e.g. "I dislike mushrooms")
-    for match in _DISLIKE_RE.finditer(text):
-        phrase = match.group(1).strip(" .,!?;:")
-        for stop in (" and ", " or ", " because ", " so ", " today ", " right now"):
-            if stop in phrase.lower():
-                phrase = phrase[: phrase.lower().index(stop)].strip()
-        words = phrase.split()
-        if 1 <= len(words) <= 3 and words[0].lower() not in ("that", "this", "it", "waiting"):
-            new_dislikes.append(phrase.lower())
+    # 4. Disliked ingredients / items (soft preference, e.g. "I dislike mushrooms" / "mujhe mushroom nahi pasand")
+    for pattern in (_DISLIKE_RE, _HINGLISH_DISLIKE_RE):
+        for match in pattern.finditer(text):
+            phrase = match.group(1).strip(" .,!?;:")
+            for stop in (" and ", " or ", " aur ", " because ", " so ", " today ", " right now"):
+                if stop in phrase.lower():
+                    phrase = phrase[: phrase.lower().index(stop)].strip()
+            words = phrase.split()
+            if 1 <= len(words) <= 3 and words[0].lower() not in ("that", "this", "it", "waiting", "ye", "woh"):
+                new_dislikes.append(phrase.lower())
 
     if not (new_cuisines or new_dislikes or new_notes or new_spice):
         return False

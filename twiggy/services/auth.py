@@ -45,12 +45,17 @@ SUPPORTED_DIETS: tuple[str, ...] = ("veg", "jain", "eggetarian", "nonveg")
 _DIET_ALIASES: dict[str, str] = {
     "veg": "veg",
     "vegetarian": "veg",
+    "shakahari": "veg",
+    "shudh veg": "veg",
+    "shuddh veg": "veg",
     "jain": "jain",
     "eggetarian": "eggetarian",
     "egg": "eggetarian",
+    "anda": "eggetarian",
     "nonveg": "nonveg",
     "non-veg": "nonveg",
     "non_veg": "nonveg",
+    "mansahari": "nonveg",
 }
 
 SESSION_COOKIE_NAME = "twiggy_session"

@@ -113,6 +113,7 @@ You can also mint/revoke personal long-lived MCP tokens from the **MCP Access To
 - **Preference Memory (`GET/PATCH/DELETE /api/preferences`)**: Learns soft preferences (spice preference, liked cuisines, disliked items, explicit `"remember ..."` notes, recent dishes) across sessions without ever relaxing hard diet/allergen rules.
 - **Live Order Lifecycle SSE (`GET /api/orders/{order_id}/stream`)**: Short-lived SSE stream with automatic client reconnection until `DELIVERED` or `CANCELLED`.
 - **Time-of-Day & Weather Suggestions (`GET /api/suggestions`)**: Maps IST meal windows (`breakfast`, `lunch`, `evening_snacks`, `dinner`, `late_night`) and live Open-Meteo weather (`rainy`, `hot`, `cool`, `pleasant`, with graceful fallback) to safe open-restaurant picks in the UI and Genie's context.
+- **Hinglish Text Ordering & Guardrails**: Normalizes Hindi/Hinglish allergens (`doodh`, `anda`, `singdana`, `jhinga`, `kaju`, `gehun`), diet labels (`shakahari`, `anda`, `mansahari`), catalog queries (`murgh`, `meetha`, `teekha`, `kam mirch`, `bina`), preference memory (`yaad rakhna`, `nahi pasand`), and Genie replies.
 
 ---
 
@@ -134,7 +135,7 @@ uv run python -m twiggy.seed
 # 4. Run local API + UI + /mcp
 uv run uvicorn app:app --reload --port 8000
 
-# 5. Run unit & integration tests (offline SQLite, 35 tests)
+# 5. Run unit & integration tests (offline SQLite, 38 tests)
 uv run pytest
 ```
 

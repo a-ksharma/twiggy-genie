@@ -66,6 +66,9 @@ Cancellation sets `cancelled_at` (`CANCELLED`) and is rejected (`NOT_CANCELLABLE
 ## Time-of-day & weather suggestions (Bonus)
 `twiggy/services/suggestions.py` computes the current IST meal slot (`breakfast`, `lunch`, `evening_snacks`, `dinner`, `late_night`) and fetches current Open-Meteo weather (`temperature_2m`, `precipitation`, `weather_code` with 10-minute in-process caching and `1.2s` timeout fallback), exposing `GET /api/suggestions` and a compact `Context` hint in Genie's prompt. Every candidate dish is strictly filtered through `check_dish()` on open restaurants in `user.city` while honoring saved dislikes and budget.
 
+## Hinglish text support (Bonus)
+`twiggy/policy/allergens.py`, `twiggy/policy/diet.py`, `twiggy/services/catalog.py`, `twiggy/services/preferences.py`, and `twiggy/agent/prompt.py` support Hinglish food/spice/diet/allergen terms (`teekha`, `kam mirch`, `shakahari`, `doodh`, `singdana`, `jhinga`, `kaju`, `murgh`, `meetha`, `yaad rakhna`) across REST, `/mcp`, preference learning, and Genie replies without relaxing guardrails or changing `/mcp` schemas.
+
 ## Eval failure log (walkthrough Q3)
 All 4 live evaluation runs and code fixes are documented in [`docs/EVAL_LOG.md`](docs/EVAL_LOG.md), improving end-to-end live task success from Run 1 timeouts and Run 3's Groq-capped `16/25 (64.0%)` to **Run 4's `23/25 (92.0%)` with `0` constraint violations**.
 

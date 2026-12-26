@@ -67,13 +67,93 @@ _QUERY_DESCRIPTOR_STOPWORDS: frozenset[str] = frozenset(
         "nice",
         "best",
         "recommend",
+        # Hinglish request fillers / spice / diet / price descriptors
+        "kuch",
+        "chahiye",
+        "chahie",
+        "bhejo",
+        "lao",
+        "mangwao",
+        "mangao",
+        "dikhao",
+        "batao",
+        "khana",
+        "khaana",
+        "nashta",
+        "naashta",
+        "dopahar",
+        "raat",
+        "bina",
+        "ke",
+        "ka",
+        "ki",
+        "ko",
+        "se",
+        "mein",
+        "me",
+        "aur",
+        "ya",
+        "andar",
+        "neeche",
+        "kam",
+        "zyada",
+        "jada",
+        "teekha",
+        "tikha",
+        "mirch",
+        "mirchi",
+        "masaledar",
+        "halka",
+        "sasta",
+        "jaldi",
+        "shakahari",
+        "shudh",
+        "shuddh",
+        "bhai",
+        "yaar",
+        "bhaiyya",
+        "ji",
+        "karo",
+        "kardo",
+        "karna",
+        "pe",
+        "par",
+        "wala",
+        "wali",
+        "wale",
+        "ek",
+        "do",
     }
 )
+
+# Hinglish food nouns mapped to catalog dish/cuisine tokens.
+_HINGLISH_FOOD_ALIASES: dict[str, str] = {
+    "anda": "egg",
+    "ande": "egg",
+    "anday": "egg",
+    "murgh": "chicken",
+    "murg": "chicken",
+    "gosht": "mutton",
+    "machli": "fish",
+    "machhli": "fish",
+    "jhinga": "prawn",
+    "jheenga": "prawn",
+    "chawal": "rice",
+    "meetha": "desserts",
+    "mithai": "desserts",
+    "chatpata": "chaat",
+    "roti": "paratha",
+}
 
 
 def _tokenize(text: str) -> list[str]:
     tokens = _TOKEN_RE.findall(text.lower())
-    return [tok for tok in tokens if tok not in _QUERY_DESCRIPTOR_STOPWORDS]
+    out: list[str] = []
+    for tok in tokens:
+        if tok in _QUERY_DESCRIPTOR_STOPWORDS:
+            continue
+        out.append(_HINGLISH_FOOD_ALIASES.get(tok, tok))
+    return out
 
 
 def _token_matches(token: str, haystack: str) -> bool:

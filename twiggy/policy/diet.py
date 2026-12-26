@@ -24,10 +24,15 @@ _DIET_ALIASES: dict[str, str] = {
     "nonveg": "nonveg",
     "non-veg": "nonveg",
     "non_veg": "nonveg",
+    "mansahari": "nonveg",
     "eggetarian": "eggetarian",
     "egg": "eggetarian",
+    "anda": "eggetarian",
     "veg": "veg",
     "vegetarian": "veg",
+    "shakahari": "veg",
+    "shudh veg": "veg",
+    "shuddh veg": "veg",
     "jain": "jain",
 }
 
