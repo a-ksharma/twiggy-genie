@@ -364,3 +364,45 @@ class UserPreferenceUpdateRequest(BaseModel):
     spice_preference: Literal["mild", "medium", "spicy"] | None = None
     clear_spice_preference: bool = False
     notes: list[str] | None = None
+
+
+class WeatherSnapshot(BaseModel):
+    """Current weather context fetched from Open-Meteo (with graceful fallback)."""
+
+    available: bool
+    condition: Literal["rainy", "hot", "cool", "pleasant", "unknown"]
+    description: str
+    temperature_c: float | None = None
+    precipitation_mm: float | None = None
+    weather_code: int | None = None
+
+
+class SuggestedDishItem(BaseModel):
+    """Single diet- and allergen-safe dish recommendation for the current time/weather."""
+
+    dish_id: str
+    dish_name: str
+    restaurant_id: str
+    restaurant_name: str
+    cuisine: str
+    price: int
+    total_with_delivery: int
+    eta_minutes: int
+    veg_type: str
+    jain_friendly: bool
+    spice_level: int
+    rating: float
+    reason: str
+    prompt_text: str
+
+
+class SuggestionsResponse(BaseModel):
+    """Response for GET /api/suggestions (time-of-day + weather bonus)."""
+
+    city: str
+    time_slot: Literal["breakfast", "lunch", "evening_snacks", "dinner", "late_night"]
+    time_label: str
+    local_time_ist: str
+    weather: WeatherSnapshot
+    headline: str
+    suggestions: list[SuggestedDishItem]

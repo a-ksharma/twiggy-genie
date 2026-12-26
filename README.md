@@ -112,6 +112,7 @@ You can also mint/revoke personal long-lived MCP tokens from the **MCP Access To
 - **Genie Assistant (`POST /api/chat`)**: Calls tools strictly through `/mcp` via FastMCP `Client`, streams tokens and collapsible MCP tool-call traces over SSE, and persists multi-turn chat sessions (`chat_sessions`).
 - **Preference Memory (`GET/PATCH/DELETE /api/preferences`)**: Learns soft preferences (spice preference, liked cuisines, disliked items, explicit `"remember ..."` notes, recent dishes) across sessions without ever relaxing hard diet/allergen rules.
 - **Live Order Lifecycle SSE (`GET /api/orders/{order_id}/stream`)**: Short-lived SSE stream with automatic client reconnection until `DELIVERED` or `CANCELLED`.
+- **Time-of-Day & Weather Suggestions (`GET /api/suggestions`)**: Maps IST meal windows (`breakfast`, `lunch`, `evening_snacks`, `dinner`, `late_night`) and live Open-Meteo weather (`rainy`, `hot`, `cool`, `pleasant`, with graceful fallback) to safe open-restaurant picks in the UI and Genie's context.
 
 ---
 
@@ -133,7 +134,7 @@ uv run python -m twiggy.seed
 # 4. Run local API + UI + /mcp
 uv run uvicorn app:app --reload --port 8000
 
-# 5. Run unit & integration tests (offline SQLite, 31 tests)
+# 5. Run unit & integration tests (offline SQLite, 35 tests)
 uv run pytest
 ```
 

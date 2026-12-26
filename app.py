@@ -48,6 +48,7 @@ from twiggy.schemas import (
     SearchRestaurantsOutput,
     SetCartItemRequest,
     SignupRequest,
+    SuggestionsResponse,
     TokenMetadataResponse,
     UserPreferenceResponse,
     UserPreferenceUpdateRequest,
@@ -88,6 +89,7 @@ from twiggy.services.preferences import (
     learn_preferences_from_message,
     update_user_preferences,
 )
+from twiggy.services.suggestions import format_context_hint, get_contextual_suggestions
 
 PUBLIC_INDEX = Path(__file__).resolve().parent / "public" / "index.html"
 MCP_SESSION_COOKIE_NAME = "twiggy_mcp_token"
@@ -390,6 +392,16 @@ def delete_preferences(
     cleared = clear_user_preferences(db, user.id)
     db.commit()
     return cleared
+
+
+@app.get("/api/suggestions", response_model=SuggestionsResponse)
+def rest_get_suggestions(
+    limit: int = Query(default=4, ge=1, le=8),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(db_mod.get_db),
+) -> SuggestionsResponse:
+    """Return diet/allergen-safe picks tailored to IST time of day and weather (Bonus)."""
+    return get_contextual_suggestions(db, user, limit=limit)
 
 
 @app.get("/api/restaurants", response_model=SearchRestaurantsOutput)
@@ -726,6 +738,7 @@ def _resolve_chat_context(
 
         learn_preferences_from_message(db, user.id, payload.message)
         prefs_summary = format_preference_memory(get_user_preferences(db, user.id))
+        context_hint = format_context_hint(db, user)
 
         user_snapshot = {
             "id": user.id,
@@ -735,6 +748,7 @@ def _resolve_chat_context(
             "budget": user.budget,
             "address": user.address,
             "preferences": prefs_summary,
+            "context": context_hint,
         }
         return user_snapshot, raw_bearer, cookie_to_set, chat_session.id, history
 

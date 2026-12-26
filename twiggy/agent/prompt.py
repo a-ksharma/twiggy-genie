@@ -50,24 +50,36 @@ def _memory_line(user: Any) -> str:
     return str(raw or "").strip()
 
 
+def _context_line(user: Any) -> str:
+    """Extract compact time-of-day and weather context from user context."""
+    raw = user.get("context") if isinstance(user, dict) else getattr(user, "context", None)
+    return str(raw or "").strip()
+
+
 def build_system_prompt(user: Any) -> str:
     """Build Genie's compact system prompt parameterized with user profile."""
     settings = get_settings()
     profile = _profile_line(user)
     memory = _memory_line(user)
+    context = _context_line(user)
     memory_block = (
         f"\nMemory (soft defaults; current request overrides, never relaxes diet/allergens): {memory}."
         if memory
         else ""
     )
+    context_block = (
+        f"\nContext (use when user asks for time/weather-appropriate ideas): {context}."
+        if context
+        else ""
+    )
     return (
         "You are Genie, Twiggy's food-ordering assistant.\n"
         f"Profile (never re-ask): {profile}. Delivery fee: ₹{settings.delivery_fee_rupees}. "
-        f"High-value: >₹{settings.high_value_threshold}.{memory_block}\n"
+        f"High-value: >₹{settings.high_value_threshold}.{memory_block}{context_block}\n"
         "RULES:\n"
         "1. MCP ONLY: Never invent restaurants, dishes, prices, IDs, or status; use MCP tools.\n"
         "2. ASK vs ACT:\n"
-        "- Ask ONE brief question ONLY if request lacks food/meal cues (e.g. 'something nice') or 'make it two' when `view_cart` is empty.\n"
+        "- Ask ONE brief question ONLY if request lacks food/meal/time/weather cues (e.g. 'something nice') or 'make it two' when `view_cart` is empty.\n"
         "- Otherwise ACT now: search (`search_restaurants`/`get_menu`), pick top eligible match within budget, call `add_to_cart`, then `preview_order` in the same turn (mention alternatives briefly). NEVER stop after search to ask 'which dish?' when eligible matches exist.\n"
         "3. SEARCH:\n"
         f"- `cuisine` accepts ONLY: {VALID_CUISINES}. Use `limit=3` unless user asks for more. Put dish words in `query`; leave `query` unset for general searches ('dinner', 'jain food').\n"

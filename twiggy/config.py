@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     max_qty_per_item: int = 10
     max_distinct_cart_items: int = 20
 
+    # Bonus: time-of-day & Open-Meteo weather suggestions
+    weather_api_enabled: bool = True
+    weather_timeout_seconds: float = 1.2
+    weather_cache_ttl_seconds: int = 600
+
     @field_validator("database_url")
     @classmethod
     def normalize_database_url(cls, value: str) -> str:

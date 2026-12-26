@@ -16,8 +16,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import twiggy.db as db_mod
 from app import _EVAL_RATE_BUCKETS, app
+from twiggy.config import get_settings
 from twiggy.models import Base
 from twiggy.seed import seed_database
+from twiggy.services.suggestions import clear_weather_cache
 
 
 @pytest.fixture()
@@ -33,6 +35,8 @@ def test_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[sessio
 
     monkeypatch.setattr(db_mod, "engine", test_engine)
     monkeypatch.setattr(db_mod, "SessionLocal", TestSessionLocal)
+    monkeypatch.setattr(get_settings(), "weather_api_enabled", False)
+    clear_weather_cache()
 
     Base.metadata.create_all(bind=test_engine)
     with db_mod.session_scope() as db:
